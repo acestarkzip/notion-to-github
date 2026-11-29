@@ -1898,8 +1898,7 @@ def save_as_markdown(page: Dict[str, Any], date_str: str) -> Tuple[str, Path]:
     )
     # 메타정보를 인용문 안의 목록으로 표시합니다. 메모가 비어 있어도 항목은 유지합니다.
     markdown_content += f"> - **날짜 :** {date_str}\n"
-    markdown_content += f"> - **간단메모 :** {memo}\n"
-    markdown_content += f"> - **원본 노션 :** [바로가기 링크]({page.get('url', '')})\n\n"
+    markdown_content += f"> - **내용 :** {memo}\n\n"
     markdown_content += "---\n\n"
     markdown_content += render_blocks(
         blocks,
@@ -1937,13 +1936,14 @@ def extract_markdown_memo(path: Path) -> str:
     """새 형식과 기존 형식의 Markdown에서 Notion 간단메모를 읽습니다."""
     try:
         for line in path.read_text(encoding="utf-8").splitlines():
-            # 새 형식: > - **간단메모 :** 내용
-            match = re.match(r"^>\s*-\s*\*\*간단메모\s*:\*\*\s*(.*)$", line)
+            # 새 형식: > - **내용 :** 내용
+            # 이전 형식인 '간단메모'도 기존 게시글 호환을 위해 계속 지원합니다.
+            match = re.match(r"^>\s*-\s*\*\*(?:내용|간단메모)\s*:\*\*\s*(.*)$", line)
             if match:
                 return match.group(1).strip()
 
-            # 이전 버전으로 생성된 Markdown도 계속 읽을 수 있도록 호환합니다.
-            legacy_prefixes = ("> 간단메모:", "> 간단메모 :")
+            # 인용문 형태로 저장된 이전 버전도 계속 읽을 수 있도록 호환합니다.
+            legacy_prefixes = ("> 내용:", "> 내용 :", "> 간단메모:", "> 간단메모 :")
             for prefix in legacy_prefixes:
                 if line.startswith(prefix):
                     return line[len(prefix):].strip()
