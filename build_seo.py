@@ -463,6 +463,22 @@ def protect_standalone_hashtag_rows(markdown_text):
     return "".join(lines)
 
 
+def demote_markdown_headings(fragment):
+    """Keep the article title as the sole H1 and shift body headings down one level.
+
+    The first H1 from the Notion Markdown is removed because the page template
+    already renders the article title as H1. Remaining source headings are
+    therefore body sections and must begin at H2. Existing heading IDs and
+    attributes are preserved, so table-of-contents anchors continue to work.
+    """
+    return re.sub(
+        r"<(/?)h([1-5])(\\b[^>]*)>",
+        lambda match: f"<{match.group(1)}h{int(match.group(2)) + 1}{match.group(3)}>",
+        fragment,
+        flags=re.I,
+    )
+
+
 def attach_heading_anchor_ids(fragment):
     """Move legacy Notion anchors onto the next H1-H6 before Bleach sanitizes HTML."""
     anchor = r'<a\b[^>]*\bname=["\'](?P<name>notion-heading-[0-9a-f]{32})["\'][^>]*>\s*</a>'
@@ -759,6 +775,9 @@ def main():
         body = markdown.markdown(markdown_for_html, extensions=["extra", "sane_lists", "nl2br"])
         # The first H1 is the document title rendered in the page header, not body content.
         body = re.sub(r"<h1\b[^>]*>.*?</h1>\s*", "", body, count=1, flags=re.I | re.S)
+        # Remaining Notion headings are body sections: shift H1→H2, H2→H3,
+        # etc. so the template's article title remains the only page-level H1.
+        body = demote_markdown_headings(body)
         body, anchor_count, toc_link_count = attach_heading_anchor_ids(body)
         body = bleach.clean(
             body,
@@ -769,6 +788,10 @@ def main():
         )
         body = rewrite_local_links(body, md_file, root, post_id_by_path)
         body += render_related_posts_html(post, available_posts)
+        # The page template owns the single H1 article title; body content must
+        # never introduce a second H1.
+        if re.search(r"<h1\b", body, flags=re.I):
+            raise RuntimeError(f"Unexpected H1 remains in article body for {page_id}")
         # Re-check after sanitization/link rewriting, not only before sanitization.
         final_toc_ids = set(re.findall(r'href=["\']#(notion-heading-[0-9a-f]{32})["\']', body, flags=re.I))
         final_heading_ids = set(re.findall(r'<h[1-6]\b[^>]*\bid=["\'](notion-heading-[0-9a-f]{32})["\']', body, flags=re.I))
