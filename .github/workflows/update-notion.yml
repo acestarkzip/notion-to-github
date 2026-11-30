@@ -27,6 +27,11 @@ on:
           - Month
           - ALL
         default: Today
+      indexnow_seed:
+        description: '최초 1회 초기 등록: 현재 sitemap.xml의 공개 페이지 URL 전체를 IndexNow로 전송'
+        required: false
+        type: boolean
+        default: false
 
 # 이 workflow는 현재 저장소를 읽고, Pages 저장소는 SSH Deploy Key로 업데이트합니다.
 permissions:
@@ -687,6 +692,8 @@ jobs:
       - name: Notify IndexNow about changed canonical URLs
         if: success() && steps.deploy-pages.outputs.deployed == 'true'
         shell: bash
+        env:
+          INDEXNOW_SEED: ${{ inputs.indexnow_seed }}
         run: python indexnow_submit.py
 
       - name: Summary
