@@ -638,12 +638,14 @@ jobs:
 
       # 6) 원격 변경을 rebase한 뒤에도 실행 시작 시 존재했던 Markdown이 모두 남아 있는지 재검사합니다.
       - name: Commit and push safely
+        id: deploy-pages
         shell: bash
         run: |
           set -euo pipefail
 
           if git -C pages-site diff --cached --quiet; then
             echo "배포할 변경 사항이 없습니다. 기존 파일은 그대로 유지합니다."
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -677,6 +679,15 @@ jobs:
           fi
 
           git -C pages-site push origin HEAD:main
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+
+      # 7) Only notify IndexNow after a successful Pages push.
+      # The script derives canonical URLs from the deployed commit; no full-site
+      # resubmission occurs on runs that do not change publishable page URLs.
+      - name: Notify IndexNow about changed canonical URLs
+        if: success() && steps.deploy-pages.outputs.deployed == 'true'
+        shell: bash
+        run: python indexnow_submit.py
 
       - name: Summary
         if: always()
