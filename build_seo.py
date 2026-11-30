@@ -472,7 +472,7 @@ def demote_markdown_headings(fragment):
     attributes are preserved, so table-of-contents anchors continue to work.
     """
     return re.sub(
-        r"<(/?)h([1-5])(\\b[^>]*)>",
+        r"<(/?)h([1-5])(\b[^>]*)>",
         lambda match: f"<{match.group(1)}h{int(match.group(2)) + 1}{match.group(3)}>",
         fragment,
         flags=re.I,
