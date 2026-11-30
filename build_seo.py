@@ -220,6 +220,205 @@ def notion_tag_names(post):
     return names
 
 
+GENERIC_RELATION_TAGS = {
+    "가이드", "리서치", "프로젝트", "인사이트", "학습", "기록", "기타",
+}
+RELATION_TOPIC_TERMS = (
+    "isaac sim", "isaac lab", "openusd", "omniverse", "physical ai",
+    "sim-to-real", "sim to real", "ros 2", "ros2", "urdf", "lidar",
+    "moveit 2", "moveit", "nav2", "robotics", "robot", "로보틱스",
+    "강화학습", "reinforcement learning", "digital twin", "디지털 트윈",
+    "c++", "python", "linux", "machine learning", "deep learning",
+    "computer vision", "cnn", "rnn", "lstm", "pytorch", "numpy",
+    "pandas", "llm", "rag", "mcp", "tool calling", "transformer",
+    "openai api", "에이전트", "agent",
+)
+
+
+def article_topic_terms(post):
+    text = " ".join((
+        str(post.get("title") or ""),
+        str(post.get("memo") or ""),
+        " ".join(notion_tag_names(post)),
+    )).lower()
+    return {term for term in RELATION_TOPIC_TERMS if term in text}
+
+
+def article_series_key(title):
+    match = re.match(r"^\s*(.*?)\s+#\d+\s*[|｜]", str(title or ""), flags=re.I)
+    return re.sub(r"\s+", " ", match.group(1)).strip().lower() if match else ""
+
+
+def related_posts_for(source_post, candidates, limit=3):
+    """Choose a small set of genuinely related active posts.
+
+    Strong signals: the same numbered series, a shared non-generic Notion tag,
+    and specific technical terms in the title/summary. Generic tags such as
+    '가이드' and '리서치' never create a relationship by themselves.
+    """
+    source_id = safe_slug(source_post.get("notion_page_id"))
+    source_series = article_series_key(source_post.get("title"))
+    source_tags = {
+        tag.lower() for tag in notion_tag_names(source_post)
+        if tag.lower() not in GENERIC_RELATION_TAGS
+    }
+    source_terms = article_topic_terms(source_post)
+    ranked = []
+
+    for candidate in candidates:
+        candidate_id = safe_slug(candidate.get("notion_page_id"))
+        if candidate_id == source_id:
+            continue
+
+        score = 0
+        candidate_series = article_series_key(candidate.get("title"))
+        if source_series and candidate_series and source_series == candidate_series:
+            score += 12
+
+        candidate_tags = {
+            tag.lower() for tag in notion_tag_names(candidate)
+            if tag.lower() not in GENERIC_RELATION_TAGS
+        }
+        shared_tags = source_tags & candidate_tags
+        if shared_tags:
+            score += min(8, 5 * len(shared_tags))
+
+        shared_terms = source_terms & article_topic_terms(candidate)
+        if shared_terms:
+            score += min(8, 3 * len(shared_terms))
+
+        if score < 4:
+            continue
+
+        try:
+            source_date = date_cls.fromisoformat(str(source_post.get("date", ""))[:10])
+            candidate_date = date_cls.fromisoformat(str(candidate.get("date", ""))[:10])
+            day_distance = abs((source_date - candidate_date).days)
+        except (ValueError, TypeError):
+            day_distance = 9999
+
+        ranked.append((score, -day_distance, candidate))
+
+    ranked.sort(
+        key=lambda item: (
+            item[0],
+            item[1],
+            str(item[2].get("date") or ""),
+            str(item[2].get("title") or ""),
+        ),
+        reverse=True,
+    )
+    return [item[2] for item in ranked[:limit]]
+
+
+def render_related_posts_html(source_post, candidates):
+    related = related_posts_for(source_post, candidates, limit=3)
+    if not related:
+        return ""
+
+    cards = []
+    for post in related:
+        page_id = safe_slug(post.get("notion_page_id"))
+        title = esc(post.get("title") or "관련 기술 문서")
+        memo = esc(trim_description(post.get("memo") or "", max_chars=110))
+        date_value = esc(str(post.get("date") or ""))
+        cards.append(
+            '<a class="related-post-card" href="/posts/' + page_id + '/">'
+            '<span class="related-post-date">' + date_value + '</span>'
+            '<span class="related-post-title">' + title + '</span>'
+            + ('<span class="related-post-summary">' + memo + '</span>' if memo else "")
+            + '<span class="related-post-arrow" aria-hidden="true">↗</span>'
+            '</a>'
+        )
+
+    return (
+        '<section class="related-posts" aria-labelledby="related-posts-title">'
+        '<div class="related-posts-heading">'
+        '<span class="related-posts-kicker">KEEP EXPLORING</span>'
+        '<h2 id="related-posts-title">관련 기술 문서</h2>'
+        '</div>'
+        '<div class="related-posts-grid">'
+        + "".join(cards)
+        + '</div></section>'
+    )
+
+
+def archive_category(post):
+    title = str(post.get("title") or "").lower()
+    if "openusd" in title or "usd" in title:
+        return "OPENUSD"
+    if "isaac" in title or "robot" in title or "ros" in title:
+        return "ROBOTICS"
+    if "python" in title or "pandas" in title or "numpy" in title:
+        return "PYTHON"
+    if "machine learning" in title or "ensemble" in title or "boosting" in title:
+        return "MACHINE LEARNING"
+    if "github" in title or "git" in title:
+        return "DEVELOPMENT"
+    return "LEARNING NOTE"
+
+
+def render_static_archive_html(posts):
+    """Render real crawlable article anchors into blog.html at build time."""
+    items = []
+    total = len(posts)
+    for index, post in enumerate(posts):
+        page_id = safe_slug(post.get("notion_page_id"))
+        title = esc(post.get("title") or "Untitled")
+        memo = esc(trim_description(post.get("memo") or "", max_chars=155))
+        date_value = str(post.get("date") or "")
+        safe_date = esc(date_value)
+        tags = notion_tag_names(post)
+        tag_html = "".join(
+            '<span class="post-tag-chip">' + esc(tag) + '</span>'
+            for tag in tags
+        )
+        aria_summary = (", " + memo) if memo else ""
+        aria_label = esc(
+            f'{post.get("title") or "Untitled"}, {date_value}{aria_summary} 게시글 읽기'
+        )
+        number = str(total - index).zfill(2)
+        items.append(
+            '<a class="post-item" href="/posts/' + page_id + '/" aria-label="' + aria_label + '">'
+            '<span class="post-number">' + number + '</span>'
+            '<time class="post-date" datetime="' + safe_date + '">' + safe_date.replace("-", ".") + '</time>'
+            '<span class="post-main">'
+            '<span class="post-category">' + archive_category(post) + '</span>'
+            '<span class="post-title">' + title + '</span>'
+            '</span>'
+            '<span class="post-tags">' + tag_html + '</span>'
+            '<span class="post-memo">' + memo + '</span>'
+            '<span class="post-arrow" aria-hidden="true">↗</span>'
+            '</a>'
+        )
+    return "\n        ".join(items)
+
+
+def update_blog_archive_html(site_root, posts):
+    """Replace the marked fallback archive with current static article links."""
+    blog_path = Path(site_root) / "blog.html"
+    if not blog_path.is_file():
+        print("[WARN] blog.html not found; static archive links were not written")
+        return
+
+    content = blog_path.read_text(encoding="utf-8")
+    start_marker = "<!-- SSS_STATIC_ARCHIVE_START -->"
+    end_marker = "<!-- SSS_STATIC_ARCHIVE_END -->"
+    if content.count(start_marker) != 1 or content.count(end_marker) != 1:
+        raise RuntimeError(
+            "blog.html must contain exactly one SSS_STATIC_ARCHIVE_START/END marker pair"
+        )
+    start = content.index(start_marker) + len(start_marker)
+    end = content.index(end_marker)
+    if end < start:
+        raise RuntimeError("blog.html static archive markers are reversed")
+
+    archive_html = render_static_archive_html(posts)
+    updated = content[:start] + "\n        " + archive_html + "\n        " + content[end:]
+    blog_path.write_text(updated, encoding="utf-8", newline="\n")
+    print(f"[SEO] wrote {len(posts)} crawlable article links to blog.html")
+
+
 def protect_standalone_hashtag_rows(markdown_text):
     """Keep hashtag-only rows as paragraphs instead of parsing the first # as an H1 marker.
 
@@ -384,7 +583,7 @@ def build_blogposting_jsonld(post, title, description, canonical, article_image,
     return '<script type="application/ld+json">' + encoded + "</script>"
 
 
-def rewrite_local_links(fragment, md_path, site_root):
+def rewrite_local_links(fragment, md_path, site_root, post_id_by_path=None):
     """Resolve relative links from the Markdown file's *repository path*.
 
     Important: md_path is an absolute runner filesystem path. It must first be
@@ -425,7 +624,13 @@ def rewrite_local_links(fragment, md_path, site_root):
                     suffix = (f"?{parsed.query}" if parsed.query else "") + (
                         f"#{parsed.fragment}" if parsed.fragment else ""
                     )
-                    if tag.lower() == "img" and key.lower() == "src" and resolved.startswith("TIL/"):
+                    target_page_id = None
+                    if tag.lower() == "a" and key.lower() == "href" and resolved.lower().endswith(".md"):
+                        target_page_id = (post_id_by_path or {}).get(resolved.lower())
+
+                    if target_page_id:
+                        value = f"/posts/{target_page_id}/"
+                    elif tag.lower() == "img" and key.lower() == "src" and resolved.startswith("TIL/"):
                         # The exporter stores images in folders named *_assets.
                         # Those paths can be omitted by Jekyll, so serve the image
                         # directly from the repository's raw-content endpoint.
@@ -486,6 +691,22 @@ def main():
     generated = 0
     rss_content_by_id = {}
     raw_ids = [safe_slug(post.get("notion_page_id")) for post in index["posts"]]
+    available_posts = []
+    post_id_by_path = {}
+    for indexed_post in index["posts"]:
+        indexed_path = Path(str(indexed_post.get("path", "")))
+        if (
+            indexed_path.is_absolute()
+            or ".." in indexed_path.parts
+            or not str(indexed_path).startswith("TIL/")
+            or indexed_path.suffix.lower() != ".md"
+        ):
+            continue
+        if (root / indexed_path).is_file():
+            available_posts.append(indexed_post)
+            post_id_by_path[posixpath.normpath(indexed_path.as_posix()).lower()] = safe_slug(
+                indexed_post.get("notion_page_id")
+            )
     if len(raw_ids) != len(set(raw_ids)):
         raise RuntimeError("Duplicate Notion page IDs detected in blog-index.json")
 
@@ -546,7 +767,8 @@ def main():
             protocols={"http", "https", "mailto", "data"},
             css_sanitizer=css_sanitizer,
         )
-        body = rewrite_local_links(body, md_file, root)
+        body = rewrite_local_links(body, md_file, root, post_id_by_path)
+        body += render_related_posts_html(post, available_posts)
         # Re-check after sanitization/link rewriting, not only before sanitization.
         final_toc_ids = set(re.findall(r'href=["\']#(notion-heading-[0-9a-f]{32})["\']', body, flags=re.I))
         final_heading_ids = set(re.findall(r'<h[1-6]\b[^>]*\bid=["\'](notion-heading-[0-9a-f]{32})["\']', body, flags=re.I))
@@ -711,6 +933,8 @@ def main():
                 except OSError:
                     pass
                 print(f"[SEO] removed stale generated page: {old_id}")
+
+    update_blog_archive_html(root, available_posts)
 
     # Build an authoritative lastmod map from Notion's post date. Avoid fake
     # modification timestamps: use the real date field only when it is valid.
