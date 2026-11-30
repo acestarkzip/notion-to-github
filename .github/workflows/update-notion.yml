@@ -27,6 +27,11 @@ on:
           - Month
           - ALL
         default: Today
+      indexnow_seed:
+        description: '최초 1회 초기 등록: 현재 sitemap.xml의 공개 페이지 URL 전체를 IndexNow로 전송'
+        required: false
+        type: boolean
+        default: false
 
 # 이 workflow는 현재 저장소를 읽고, Pages 저장소는 SSH Deploy Key로 업데이트합니다.
 permissions:
@@ -70,6 +75,9 @@ jobs:
 
       - name: Install dependencies
         run: python -m pip install --upgrade pip requests Markdown bleach tinycss2
+
+      - name: Validate IndexNow notifier syntax
+        run: python -m py_compile indexnow_submit.py
 
       # 예약 시간에 따라 조회 모드를 결정합니다.
       # 일일 실행은 Notion '날짜' 속성 기준, 주간 실행은 last_edited_time 기준,
@@ -638,12 +646,14 @@ jobs:
 
       # 6) 원격 변경을 rebase한 뒤에도 실행 시작 시 존재했던 Markdown이 모두 남아 있는지 재검사합니다.
       - name: Commit and push safely
+        id: deploy-pages
         shell: bash
         run: |
           set -euo pipefail
 
           if git -C pages-site diff --cached --quiet; then
             echo "배포할 변경 사항이 없습니다. 기존 파일은 그대로 유지합니다."
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -677,6 +687,17 @@ jobs:
           fi
 
           git -C pages-site push origin HEAD:main
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+
+      # 7) Only notify IndexNow after a successful Pages push.
+      # The script derives canonical URLs from the deployed commit; no full-site
+      # resubmission occurs on runs that do not change publishable page URLs.
+      - name: Notify IndexNow about changed canonical URLs
+        if: success() && steps.deploy-pages.outputs.deployed == 'true'
+        shell: bash
+        env:
+          INDEXNOW_SEED: ${{ inputs.indexnow_seed }}
+        run: python indexnow_submit.py
 
       - name: Summary
         if: always()
