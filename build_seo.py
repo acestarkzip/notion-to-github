@@ -285,7 +285,7 @@ def related_posts_for(source_post, candidates, limit=3):
 
         shared_terms = source_terms & article_topic_terms(candidate)
         if shared_terms:
-            score += min(8, 3 * len(shared_terms))
+            score += min(8, 4 * len(shared_terms))
 
         if score < 4:
             continue
