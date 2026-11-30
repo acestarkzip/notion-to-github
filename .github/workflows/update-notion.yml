@@ -693,7 +693,7 @@ jobs:
       # The script derives canonical URLs from the deployed commit; no full-site
       # resubmission occurs on runs that do not change publishable page URLs.
       - name: Notify IndexNow about changed canonical URLs
-        if: success() && steps.deploy-pages.outputs.deployed == 'true'
+        if: success() && (steps.deploy-pages.outputs.deployed == 'true' || inputs.indexnow_seed)
         shell: bash
         env:
           INDEXNOW_SEED: ${{ inputs.indexnow_seed }}
