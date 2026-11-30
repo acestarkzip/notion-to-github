@@ -7,6 +7,7 @@ served from the website root and is not a private credential.
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -103,6 +104,28 @@ def urls_for_changed_paths(repo: Path, paths: list[str]) -> list[str]:
     return sorted(urls)
 
 
+def sitemap_seed_urls(repo: Path) -> list[str]:
+    """Return current public canonical URLs for a one-time initial IndexNow seed."""
+    sitemap_path = repo / "sitemap.xml"
+    if not sitemap_path.is_file():
+        raise RuntimeError("Cannot seed IndexNow: sitemap.xml is missing.")
+
+    import xml.etree.ElementTree as ET
+
+    root = ET.parse(sitemap_path).getroot()
+    urls: set[str] = set()
+    for node in root.iter():
+        if not node.tag.endswith("}loc") and node.tag != "loc":
+            continue
+        value = (node.text or "").strip()
+        if value == f"{SITE_URL}/" or value == f"{SITE_URL}/blog.html":
+            urls.add(value)
+            continue
+        if re.fullmatch(re.escape(SITE_URL) + r"/posts/[0-9a-f]{32}/", value):
+            urls.add(value)
+    return sorted(urls)
+
+
 def read_and_verify_key(pages_repo: Path) -> tuple[str, str]:
     key_path = pages_repo / KEY_FILE_NAME
     if not key_path.is_file():
@@ -193,7 +216,14 @@ def main() -> int:
 
     try:
         paths = changed_paths(repo)
-        urls = urls_for_changed_paths(repo, paths)
+        urls = set(urls_for_changed_paths(repo, paths))
+        seed_mode = os.environ.get("INDEXNOW_SEED", "").strip().lower() == "true"
+        if seed_mode:
+            seed_urls = sitemap_seed_urls(repo)
+            urls.update(seed_urls)
+            print(f"[IndexNow] Initial seed mode: {len(seed_urls)} current sitemap URLs added.")
+
+        urls = sorted(urls)
         print(f"[IndexNow] Changed paths in deployed commit: {len(paths)}")
         print(f"[IndexNow] Canonical URLs selected: {len(urls)}")
 
