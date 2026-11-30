@@ -17,7 +17,7 @@ import requests
 
 SITE_URL = "https://www.sssrobotics.com"
 INDEXNOW_ENDPOINT = "https://api.indexnow.org/indexnow"
-KEY_FILE_NAME = "indexnow-key.txt"
+KEY_FILE_NAME = "5b73b22c926213fac95006576fa575af.txt"
 MAX_URLS_PER_REQUEST = 10_000
 
 
@@ -205,8 +205,8 @@ def main() -> int:
         submit_urls(urls, key, key_location)
         return 0
     except Exception as exc:  # Keep the optional notification visible in Actions.
-        print(f"::error::IndexNow submission failed: {exc}")
-        return 1
+        print(f"::warning::IndexNow submission failed; the site deployment remains successful: {exc}")
+        return 0
 
 
 if __name__ == "__main__":
