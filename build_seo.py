@@ -20,7 +20,7 @@ from bleach.css_sanitizer import CSSSanitizer
 
 SITE_URL = "https://www.sssrobotics.com"
 BRAND = "S급 로봇 연구소"
-DEFAULT_DESCRIPTION = "S급 로봇 연구소의 로봇, 인공지능, 시뮬레이션 기술 학습 기록입니다."
+DEFAULT_DESCRIPTION = "NVIDIA Isaac Sim, OpenUSD, ROS 2 기반 로봇 시뮬레이션과 Physical AI 기술 문서 및 엔지니어링 사례를 소개합니다."
 GENERATED_MARKER = "<!-- SSS_ROBOTICS_GENERATED_SEO_PAGE -->"
 # Notion exporter stores page media under TIL/..._assets. Using raw GitHub for
 # image bytes avoids GitHub Pages/Jekyll filtering directories beginning with '_'.
@@ -881,6 +881,7 @@ def main():
         # Keep every generated article on the exact same stable favicon URL as the homepage.
         page = normalize_site_favicon_links(page, page_id)
         page = page.replace('href="/index.html#', 'href="/#')
+        page = page.replace('href="/index.html"', 'href="/"')
         page = page.replace("게시글을 불러오는 중입니다...", esc(title))
         page = page.replace(
             '<p class="article-path" id="article-path"></p>',
