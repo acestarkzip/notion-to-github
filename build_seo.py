@@ -832,6 +832,7 @@ def main():
         page = "\n".join(
             line for line in page.splitlines()
             if not re.match(r'^[ \t]*<meta[ \t]+(?:property="og:|name="twitter:)', line, re.I)
+            and not re.match(r'^[ \t]*<meta[ \t]+name="robots"', line, re.I)
             and not re.match(r'^[ \t]*<link[ \t]+rel="canonical"', line, re.I)
         )
         article_title = f"{title} | {BRAND}"
