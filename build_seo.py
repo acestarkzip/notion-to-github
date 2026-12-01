@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build SEO-ready static article pages, BlogPosting JSON-LD, sitemap, and full-content RSS from Notion index."""
+"""Build SEO-ready static article pages, BlogPosting and BreadcrumbList JSON-LD, sitemap, and full-content RSS from Notion index."""
 from __future__ import annotations
 
 import argparse
@@ -604,6 +604,36 @@ def first_image_from_html(fragment):
     return parser.image
 
 
+def build_breadcrumb_jsonld(title, canonical):
+    """Create BreadcrumbList JSON-LD matching the visible article navigation."""
+    schema = {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+            {
+                "@type": "ListItem",
+                "position": 1,
+                "name": "홈",
+                "item": SITE_URL + "/",
+            },
+            {
+                "@type": "ListItem",
+                "position": 2,
+                "name": "기술 아카이브",
+                "item": SITE_URL + "/blog.html",
+            },
+            {
+                "@type": "ListItem",
+                "position": 3,
+                "name": str(title or BRAND),
+            },
+        ],
+    }
+    encoded = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
+    encoded = encoded.replace("</", "<\\/")
+    return '<script type="application/ld+json">' + encoded + "</script>"
+
+
 def build_blogposting_jsonld(post, title, description, canonical, article_image, body):
     """Create per-article structured data using only Notion/source-derived fields."""
     date_published = normalize_iso_datetime(post.get("date"))
@@ -881,9 +911,16 @@ def main():
         article_meta = "\n".join(article_meta_lines)
         page = page.replace(description_tag, description_tag + "\n" + article_meta, 1)
         jsonld_script = build_blogposting_jsonld(post, title, desc, canonical, default_article_image, body)
+        breadcrumb_jsonld_script = build_breadcrumb_jsonld(title, canonical)
         if "</head>" not in page.lower():
             raise RuntimeError(f"post.html has no closing head tag: {page_id}")
-        page = re.sub(r"</head>", jsonld_script + "\n</head>", page, count=1, flags=re.I)
+        page = re.sub(
+            r"</head>",
+            jsonld_script + "\n" + breadcrumb_jsonld_script + "\n</head>",
+            page,
+            count=1,
+            flags=re.I,
+        )
         page = page.replace(
             "<title>S급 로봇 연구소 - 로봇과 인간이 공존할 미래를 준비합니다.</title>",
             f"<title>{esc(title)} | {BRAND}</title>",
@@ -894,6 +931,10 @@ def main():
         page = page.replace('href="/index.html#', 'href="/#')
         page = page.replace('href="/index.html"', 'href="/"')
         page = page.replace("게시글을 불러오는 중입니다...", esc(title))
+        page = page.replace(
+            '<li aria-current="page" id="article-breadcrumb-current">게시글</li>',
+            f'<li aria-current="page" id="article-breadcrumb-current">{esc(title)}</li>',
+        )
         page = page.replace(
             '<p class="article-path" id="article-path"></p>',
             f'<p class="article-path" id="article-path">{esc(date)} · {esc(post.get("memo", ""))}</p>',
