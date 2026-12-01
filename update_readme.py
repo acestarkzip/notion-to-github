@@ -681,8 +681,18 @@ def is_public_https_url(url: str) -> bool:
         if parsed.port not in (None, 443):
             return False
 
-        hostname = parsed.hostname.rstrip(".")
+        hostname = parsed.hostname.rstrip(".").lower()
         if not hostname or "%" in hostname:
+            return False
+
+        # Notion-uploaded files are delivered from Notion's S3 file host.
+        # External media URLs are left as HTTPS links instead of being fetched
+        # by the GitHub Actions runner, avoiding arbitrary-host SSRF.
+        if not re.fullmatch(
+            r"(?:prod-files-secure\\.)?s3(?:\\.[a-z0-9-]+)?\\.amazonaws\\.com",
+            hostname,
+            flags=re.I,
+        ):
             return False
 
         try:
