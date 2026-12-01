@@ -13,6 +13,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import requests
 
@@ -88,6 +89,21 @@ def urls_for_changed_paths(repo: Path, paths: list[str]) -> list[str]:
             urls.add(f"{SITE_URL}/blog.html")
             continue
 
+        if path == "en/index.html":
+            urls.add(f"{SITE_URL}/en/")
+            continue
+
+        if path == "en/articles/index.html":
+            urls.add(f"{SITE_URL}/en/articles/")
+            continue
+
+        english_article_match = re.fullmatch(
+            r"en/articles/([a-z0-9][a-z0-9-]*)/index\.html", path, re.IGNORECASE
+        )
+        if english_article_match:
+            urls.add(f"{SITE_URL}/en/articles/{english_article_match.group(1)}/")
+            continue
+
         post_match = re.fullmatch(r"posts/([0-9a-fA-F]{32})/index\.html", path)
         if post_match:
             page_id = post_match.group(1).lower()
@@ -118,10 +134,16 @@ def sitemap_seed_urls(repo: Path) -> list[str]:
         if not node.tag.endswith("}loc") and node.tag != "loc":
             continue
         value = (node.text or "").strip()
-        if value == f"{SITE_URL}/" or value == f"{SITE_URL}/blog.html":
-            urls.add(value)
-            continue
-        if re.fullmatch(re.escape(SITE_URL) + r"/posts/[0-9a-f]{32}/", value):
+        parsed = urlsplit(value)
+        # Seed every canonical URL published on this exact HTTPS host, including
+        # Korean and English landing pages plus both language editions of articles.
+        if (
+            parsed.scheme == "https"
+            and parsed.netloc == "www.sssrobotics.com"
+            and parsed.path.startswith("/")
+            and not parsed.query
+            and not parsed.fragment
+        ):
             urls.add(value)
     return sorted(urls)
 
