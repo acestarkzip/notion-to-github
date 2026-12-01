@@ -20,6 +20,23 @@ import nh3
 SITE_URL = "https://www.sssrobotics.com"
 BRAND = "S급 로봇 연구소"
 DEFAULT_DESCRIPTION = "NVIDIA Isaac Sim, OpenUSD, ROS 2 기반 로봇 시뮬레이션과 Physical AI 기술 문서 및 엔지니어링 사례를 소개합니다."
+
+# English editions are published as static pages in the Pages repository.
+# Keep this map in sync with the reciprocal hreflang links and sitemap entries.
+ENGLISH_ARTICLE_PATHS = {
+    "422d9e129df780f584bae0693319b79e": "/en/articles/isaac-sim-03-sensors-ros2/",
+    "424d9e129df780df8a5def6ac34ae47f": "/en/articles/isaac-sim-04-urdf-carter-import/",
+    "425d9e129df780aa8acae3b613c184fa": "/en/articles/isaac-sim-05-openusd-robot-assets-ik/",
+    "420d9e129df780a9bd2dd0d943ef5000": "/en/articles/openusd-01-physical-ai-omniverse/",
+    "420d9e129df78066b41fe79f70458698": "/en/articles/openusd-02-stage-scene-graph/",
+}
+ENGLISH_STATIC_PATHS = [
+    "/en/",
+    "/en/articles/",
+    *ENGLISH_ARTICLE_PATHS.values(),
+]
+ENGLISH_RELEASE_DATE = "2026-12-01"
+
 GENERATED_MARKER = "<!-- SSS_ROBOTICS_GENERATED_SEO_PAGE -->"
 # Notion exporter stores page media under TIL/..._assets. Using raw GitHub for
 # image bytes avoids GitHub Pages/Jekyll filtering directories beginning with '_'.
@@ -781,6 +798,7 @@ def main():
 
     template = template_path.read_text(encoding="utf-8")
     urls = {SITE_URL + "/", SITE_URL + "/blog.html"}
+    urls.update(SITE_URL + path for path in ENGLISH_STATIC_PATHS)
     generated = 0
     rss_content_by_id = {}
     raw_ids = [safe_slug(post.get("notion_page_id")) for post in index["posts"]]
@@ -908,6 +926,13 @@ def main():
         if tags:
             article_meta_lines.append(f'  <meta property="article:section" content="{esc(tags[0])}">')
             article_meta_lines.extend(f'  <meta property="article:tag" content="{esc(tag)}">' for tag in tags)
+        english_path = ENGLISH_ARTICLE_PATHS.get(page_id)
+        if english_path:
+            article_meta_lines.extend([
+                f'  <link rel="alternate" hreflang="ko" href="{canonical}">',
+                f'  <link rel="alternate" hreflang="en" href="{SITE_URL}{english_path}">',
+                '  <meta property="og:locale:alternate" content="en_US">',
+            ])
         article_meta = "\n".join(article_meta_lines)
         page = page.replace(description_tag, description_tag + "\n" + article_meta, 1)
         jsonld_script = build_blogposting_jsonld(post, title, desc, canonical, default_article_image, body)
@@ -935,6 +960,12 @@ def main():
             '<li aria-current="page" id="article-breadcrumb-current">게시글</li>',
             f'<li aria-current="page" id="article-breadcrumb-current">{esc(title)}</li>',
         )
+        if english_path:
+            page = page.replace(
+                '<a class="language-switch" id="article-language-switch" href="/en/" lang="en" hidden>EN</a>',
+                f'<a class="language-switch" id="article-language-switch" href="{english_path}" lang="en" aria-label="English edition">EN</a>',
+                1,
+            )
         page = page.replace(
             '<p class="article-path" id="article-path"></p>',
             f'<p class="article-path" id="article-path">{esc(date)} · {esc(post.get("memo", ""))}</p>',
@@ -1025,7 +1056,11 @@ def main():
         except (ValueError, TypeError):
             continue
 
-    # Sitemap: unique canonical URLs + lastmod where a real Notion date exists.
+    # English pages were published with this release; Notion article URLs use source edit dates.
+    for english_path in ENGLISH_STATIC_PATHS:
+        lastmods[SITE_URL + english_path] = ENGLISH_RELEASE_DATE
+
+    # Sitemap: unique canonical URLs + lastmod where a real source date exists.
     sitemap_root = ET.Element("urlset", {"xmlns": "http://www.sitemaps.org/schemas/sitemap/0.9"})
     for url in sorted(urls):
         entry = ET.SubElement(sitemap_root, "url")
@@ -1092,6 +1127,13 @@ def main():
     missing_urls = expected_post_urls.difference(sitemap_locs)
     if missing_urls:
         raise RuntimeError("Sitemap is missing active post URLs: " + ", ".join(sorted(missing_urls)))
+    expected_english_urls = {SITE_URL + path for path in ENGLISH_STATIC_PATHS}
+    missing_english_urls = expected_english_urls.difference(sitemap_locs)
+    if missing_english_urls:
+        raise RuntimeError(
+            "Sitemap is missing English edition URLs: "
+            + ", ".join(sorted(missing_english_urls))
+        )
     if len(dated_posts) != len(index["posts"]):
         print(f"[WARN] RSS contains {len(dated_posts)} of {len(index['posts'])} posts with valid dates")
     rss_check = ET.parse(rss_path).getroot()  # Ensure RSS is well-formed XML too.
@@ -1106,7 +1148,8 @@ def main():
             raise RuntimeError("RSS item is missing full content:encoded")
     print(
         f"[SEO] generated {generated} static posts; sitemap URLs={len(sitemap_locs)}; "
-        f"RSS items={len(rss_items)} (full content); BlogPosting JSON-LD={generated}"
+        f"RSS items={len(rss_items)} (full content); BlogPosting JSON-LD={generated}; "
+        f"English pages={len(ENGLISH_STATIC_PATHS)}"
     )
 
 
