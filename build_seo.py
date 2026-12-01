@@ -43,7 +43,7 @@ def sanitize_article_html(fragment: str) -> str:
     }
     allowed_attributes = {
         "*": {"class"},
-        "a": {"href", "title", "target", "rel"},
+        "a": {"href", "title", "target"},
         "abbr": {"title"},
         "acronym": {"title"},
         "h1": {"id", "style"}, "h2": {"id", "style"},
