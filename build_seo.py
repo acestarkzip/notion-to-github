@@ -15,8 +15,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urlsplit
 
 import markdown
-import bleach
-from bleach.css_sanitizer import CSSSanitizer
+import nh3
 
 SITE_URL = "https://www.sssrobotics.com"
 BRAND = "S급 로봇 연구소"
@@ -32,6 +31,54 @@ RAW_ASSET_BASE = os.environ.get(
 
 def esc(value):
     return html.escape(str(value or ""), quote=True)
+
+
+def sanitize_article_html(fragment: str) -> str:
+    """Sanitize Notion-derived article HTML with a maintained allowlist sanitizer."""
+    allowed_tags = {
+        "a", "abbr", "acronym", "b", "blockquote", "code", "em", "i", "li",
+        "ol", "strong", "ul", "p", "h1", "h2", "h3", "h4", "h5", "h6",
+        "img", "pre", "hr", "br", "table", "thead", "tbody", "tr", "th",
+        "td", "div", "span", "details", "summary", "sup", "sub", "u",
+    }
+    allowed_attributes = {
+        "*": {"class"},
+        "a": {"href", "title", "target", "rel"},
+        "abbr": {"title"},
+        "acronym": {"title"},
+        "h1": {"id", "style"}, "h2": {"id", "style"},
+        "h3": {"id", "style"}, "h4": {"id", "style"},
+        "h5": {"id", "style"}, "h6": {"id", "style"},
+        "img": {"src", "alt", "title", "width", "height", "class", "style"},
+        "p": {"class", "style"},
+        "blockquote": {"class", "style"},
+        "ul": {"class", "style"},
+        "ol": {"class", "style"},
+        "li": {"class", "style"},
+        "div": {"class", "style"},
+        "span": {"class", "style"},
+        "th": {"align"},
+        "td": {"align"},
+    }
+    allowed_css_properties = {
+        "box-sizing", "width", "max-width", "height", "margin", "display",
+        "border-radius", "list-style-position", "padding", "line-height",
+        "border-left", "color", "background-color", "font-size", "text-align",
+        "vertical-align", "scroll-margin-top",
+    }
+    return nh3.clean(
+        str(fragment or ""),
+        tags=allowed_tags,
+        clean_content_tags={
+            "script", "style", "iframe", "object", "embed", "svg", "math",
+            "template", "noscript",
+        },
+        attributes=allowed_attributes,
+        url_schemes={"http", "https", "mailto"},
+        filter_style_properties=allowed_css_properties,
+        strip_comments=True,
+        link_rel="noopener noreferrer",
+    )
 
 
 SITE_FAVICON_BLOCK = (
@@ -726,36 +773,6 @@ def main():
     if len(raw_ids) != len(set(raw_ids)):
         raise RuntimeError("Duplicate Notion page IDs detected in blog-index.json")
 
-    allowed_tags = set(bleach.sanitizer.ALLOWED_TAGS).union({
-        "p", "h1", "h2", "h3", "h4", "h5", "h6", "img", "pre", "code",
-        "hr", "br", "table", "thead", "tbody", "tr", "th", "td", "ul", "ol",
-        "li", "blockquote", "div", "span", "details", "summary", "sup", "sub", "u",
-    })
-    allowed_attributes = {
-        **bleach.sanitizer.ALLOWED_ATTRIBUTES,
-        "a": ["href", "title", "target", "rel", "class"],
-        "h1": ["id", "style"], "h2": ["id", "style"], "h3": ["id", "style"],
-        "h4": ["id", "style"], "h5": ["id", "style"], "h6": ["id", "style"],
-        "img": ["src", "alt", "title", "width", "height", "class", "style"],
-        "p": ["class", "style"],
-        "blockquote": ["class", "style"],
-        "ul": ["class", "style"],
-        "ol": ["class", "style"],
-        "li": ["class", "style"],
-        "div": ["class", "style"],
-        "span": ["class", "style"],
-        "code": ["class"],
-        "pre": ["class"],
-        "th": ["align"],
-        "td": ["align"],
-    }
-    css_sanitizer = CSSSanitizer(allowed_css_properties={
-        "box-sizing", "width", "max-width", "height", "margin", "display",
-        "border-radius", "list-style-position", "padding", "line-height",
-        "border-left", "color", "background-color", "font-size", "text-align", "vertical-align",
-        "scroll-margin-top",
-    })
-
     for post in index["posts"]:
         md_rel = Path(str(post.get("path", "")))
         if md_rel.is_absolute() or ".." in md_rel.parts or not str(md_rel).startswith("TIL/") or md_rel.suffix.lower() != ".md":
@@ -779,13 +796,7 @@ def main():
         # etc. so the template's article title remains the only page-level H1.
         body = demote_markdown_headings(body)
         body, anchor_count, toc_link_count = attach_heading_anchor_ids(body)
-        body = bleach.clean(
-            body,
-            tags=allowed_tags,
-            attributes=allowed_attributes,
-            protocols={"http", "https", "mailto", "data"},
-            css_sanitizer=css_sanitizer,
-        )
+        body = sanitize_article_html(body)
         body = rewrite_local_links(body, md_file, root, post_id_by_path)
         body += render_related_posts_html(post, available_posts)
         # The page template owns the single H1 article title; body content must
