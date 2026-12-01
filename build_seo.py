@@ -35,6 +35,9 @@ ENGLISH_STATIC_PATHS = [
     "/en/articles/",
     *ENGLISH_ARTICLE_PATHS.values(),
 ]
+KOREAN_STATIC_PATHS = ["/", "/blog.html"]
+KOREAN_RELEASE_DATE = "2026-12-01"
+
 ENGLISH_RELEASE_DATE = "2026-12-01"
 
 GENERATED_MARKER = "<!-- SSS_ROBOTICS_GENERATED_SEO_PAGE -->"
@@ -1055,6 +1058,11 @@ def main():
             )[:10]
         except (ValueError, TypeError):
             continue
+
+    # Korean homepage and archive received an SEO metadata refresh on this release date.
+    # Keep these in the sitemap on every Notion-to-Pages rebuild.
+    for korean_path in KOREAN_STATIC_PATHS:
+        lastmods[SITE_URL + korean_path] = KOREAN_RELEASE_DATE
 
     # English pages were published with this release; Notion article URLs use source edit dates.
     for english_path in ENGLISH_STATIC_PATHS:
