@@ -17,15 +17,17 @@ from __future__ import annotations
 
 import hashlib
 import html
+import ipaddress
 import json
 import mimetypes
 import os
 import re
+import socket
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import quote, unquote, urljoin, urlparse
 
 import requests
 
@@ -34,7 +36,7 @@ import requests
 # [사용자 설정 영역]
 # =======================================================
 
-EXPORTER_VERSION = "2026.11.22-richtext-highlight-boundary-v7"
+EXPORTER_VERSION = "2026.12.01-security-hardening-v8"
 HIGHLIGHT_BACKGROUND_POLICY = "inline backgrounds come only from explicit per-run annotations; block background fallback is disabled"
 
 SAVE_DIR_ROOT = Path("TIL")
@@ -58,6 +60,18 @@ DOWNLOAD_NOTION_FILES = True
 ASSET_FOLDER_SUFFIX = "_assets"
 MAX_DOWNLOAD_SIZE_MB = 100  # 100MB를 초과하는 파일은 다운로드하지 않고 원본 링크 사용
 REQUEST_TIMEOUT_SECONDS = 30
+MAX_DOWNLOAD_REDIRECTS = 5
+
+# 공개 GitHub Pages 저장소에 보관할 첨부파일 형식을 명시적으로 제한합니다.
+# HTML/스크립트/XML/SVG/CSS 등 브라우저에서 활성 콘텐츠가 될 수 있는 유형은 제외합니다.
+ALLOWED_ATTACHMENT_EXTENSIONS = frozenset({
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff",
+    ".pdf", ".mp4", ".mov", ".avi", ".webm", ".mp3", ".wav", ".m4a",
+    ".zip", ".csv", ".txt", ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx",
+})
+ALLOWED_IMAGE_EXTENSIONS = frozenset({
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff",
+})
 MAX_API_RETRIES = 4
 MAX_BLOCK_DEPTH = 30
 API_MIN_INTERVAL_SECONDS = 0.35  # Notion API 요청 속도 제한을 고려
@@ -646,9 +660,44 @@ def load_block_tree(
 def extension_from_url_or_type(url: str, content_type: str = "") -> str:
     path_ext = Path(unquote(urlparse(url).path)).suffix
     if path_ext and len(path_ext) <= 10:
-        return path_ext
+        return path_ext.lower()
     guessed = mimetypes.guess_extension(content_type.split(";")[0].strip()) if content_type else None
-    return guessed or ".bin"
+    return (guessed or ".bin").lower()
+
+
+def is_public_https_url(url: str) -> bool:
+    """Allow only HTTPS URLs whose resolved addresses are all globally routable.
+
+    The check is repeated for every redirect destination. Any DNS failure,
+    private/reserved address, credential-bearing URL, or non-standard port
+    fails closed so an attachment URL cannot target local runner services.
+    """
+    try:
+        parsed = urlparse(str(url or "").strip())
+        if parsed.scheme.lower() != "https" or not parsed.hostname:
+            return False
+        if parsed.username is not None or parsed.password is not None:
+            return False
+        if parsed.port not in (None, 443):
+            return False
+
+        hostname = parsed.hostname.rstrip(".")
+        if not hostname or "%" in hostname:
+            return False
+
+        try:
+            resolved = [ipaddress.ip_address(hostname)]
+        except ValueError:
+            ascii_hostname = hostname.encode("idna").decode("ascii")
+            records = socket.getaddrinfo(ascii_hostname, 443, type=socket.SOCK_STREAM)
+            resolved = [
+                ipaddress.ip_address(record[4][0].split("%", 1)[0])
+                for record in records
+            ]
+
+        return bool(resolved) and all(address.is_global for address in resolved)
+    except (UnicodeError, OSError, ValueError):
+        return False
 
 
 def sanitize_asset_label(name: str, max_length: int = 30) -> str:
@@ -770,7 +819,41 @@ def download_notion_file(
     label = sanitize_asset_label(preferred_name or ("image" if asset_kind == "image" else asset_kind))
 
     try:
-        with SESSION.get(url, stream=True, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+        current_url = str(url).strip()
+        response = None
+
+        # requests follows redirects by default. Disable that behavior and
+        # validate every destination before making the next network request.
+        for redirect_count in range(MAX_DOWNLOAD_REDIRECTS + 1):
+            if not is_public_https_url(current_url):
+                raise ValueError("HTTPS 공개 주소가 아니거나 사설/예약 IP로 연결되는 URL입니다.")
+
+            candidate = SESSION.get(
+                current_url,
+                stream=True,
+                timeout=REQUEST_TIMEOUT_SECONDS,
+                allow_redirects=False,
+            )
+            if candidate.status_code in {301, 302, 303, 307, 308}:
+                location = candidate.headers.get("Location")
+                candidate.close()
+                if not location:
+                    raise ValueError("리다이렉트 응답에 Location 헤더가 없습니다.")
+                if redirect_count >= MAX_DOWNLOAD_REDIRECTS:
+                    raise ValueError("허용된 리다이렉트 횟수를 초과했습니다.")
+                current_url = urljoin(current_url, location)
+                continue
+            if 300 <= candidate.status_code < 400:
+                candidate.close()
+                raise ValueError(f"지원하지 않는 리다이렉트 상태 코드입니다: {candidate.status_code}")
+
+            response = candidate
+            break
+
+        if response is None:
+            raise ValueError("첨부파일 다운로드 응답을 받지 못했습니다.")
+
+        with response:
             response.raise_for_status()
             content_type = response.headers.get("Content-Type", "")
             content_length = response.headers.get("Content-Length")
@@ -804,6 +887,12 @@ def download_notion_file(
                     raise ValueError("다운로드된 파일이 비어 있습니다.")
 
                 lowered_prefix = prefix.lstrip().lower()
+                if (
+                    "text/html" in content_type.lower()
+                    or lowered_prefix.startswith((b"<!doctype html", b"<html", b"<script"))
+                ):
+                    raise ValueError("HTML 콘텐츠는 공개 첨부파일로 저장하지 않습니다.")
+
                 if asset_kind == "image":
                     looks_like_html = (
                         "text/html" in content_type.lower()
@@ -815,12 +904,17 @@ def download_notion_file(
                             f"이미지 응답이 유효한 이미지 형식이 아닙니다 (Content-Type: {content_type or 'unknown'})"
                         )
                 else:
-                    actual_ext = detect_actual_extension(prefix, url, content_type)
+                    actual_ext = detect_actual_extension(prefix, current_url, content_type)
                     # 바이너리 MIME으로 내려오는 일반 첨부는 Notion 원본 이름의 확장자를 보조로 사용합니다.
                     if actual_ext == ".bin":
                         original_suffix = Path(str(preferred_name or "")).suffix
                         if original_suffix:
                             actual_ext = original_suffix.lower()
+
+                if actual_ext not in ALLOWED_ATTACHMENT_EXTENSIONS:
+                    raise ValueError(f"허용되지 않는 첨부파일 형식입니다: {actual_ext}")
+                if asset_kind == "image" and actual_ext not in ALLOWED_IMAGE_EXTENSIONS:
+                    raise ValueError(f"안전한 래스터 이미지 형식이 아닙니다: {actual_ext}")
 
                 filename = f"{index_tag}_{label}{actual_ext}"
                 destination = asset_dir / filename
