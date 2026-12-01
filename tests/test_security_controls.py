@@ -9,7 +9,8 @@ from update_readme import ALLOWED_ATTACHMENT_EXTENSIONS, is_public_https_url
 class SecurityControlTests(unittest.TestCase):
     def test_only_public_https_urls_are_accepted(self):
         self.assertFalse(is_public_https_url("http://example.com/file.png"))
-        self.assertFalse(is_public_https_url("https://user:pass@example.com/file.png"))
+        self.assertFalse(is_public_https_url("https://user:pass@prod-files-secure.s3.us-west-2.amazonaws.com/file.png"))
+        self.assertFalse(is_public_https_url("https://cdn.example.com/file.png"))
         self.assertFalse(is_public_https_url("https://example.com:8443/file.png"))
         self.assertFalse(is_public_https_url("https://127.0.0.1/file.png"))
         self.assertFalse(is_public_https_url("https://10.0.0.8/file.png"))
@@ -18,11 +19,12 @@ class SecurityControlTests(unittest.TestCase):
         public_record = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 443))
         private_record = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("192.168.1.20", 443))
 
+        trusted_notion_host = "https://prod-files-secure.s3.us-west-2.amazonaws.com/file.png"
         with patch("update_readme.socket.getaddrinfo", return_value=[public_record]):
-            self.assertTrue(is_public_https_url("https://cdn.example.com/file.png"))
+            self.assertTrue(is_public_https_url(trusted_notion_host))
 
         with patch("update_readme.socket.getaddrinfo", return_value=[public_record, private_record]):
-            self.assertFalse(is_public_https_url("https://cdn.example.com/file.png"))
+            self.assertFalse(is_public_https_url(trusted_notion_host))
 
     def test_active_content_extensions_are_not_publishable(self):
         for extension in (".html", ".htm", ".xhtml", ".js", ".mjs", ".svg", ".xml", ".css", ".md"):
