@@ -689,7 +689,7 @@ def is_public_https_url(url: str) -> bool:
         # External media URLs are left as HTTPS links instead of being fetched
         # by the GitHub Actions runner, avoiding arbitrary-host SSRF.
         if not re.fullmatch(
-            r"(?:prod-files-secure\\.)?s3(?:\\.[a-z0-9-]+)?\\.amazonaws\\.com",
+            r"(?:prod-files-secure[.])?s3(?:[.][a-z0-9-]+)?[.]amazonaws[.]com",
             hostname,
             flags=re.I,
         ):
