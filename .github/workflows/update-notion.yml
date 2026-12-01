@@ -49,7 +49,7 @@ jobs:
     steps:
       # 1) 원본 자동화 저장소: acestarkzip/notion-to-github
       - name: Checkout Notion exporter repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # update_readme.py는 Pages 저장소가 아니라 acestarkzip/notion-to-github의 master 루트에서 실행됩니다.
           ref: master
@@ -69,7 +69,7 @@ jobs:
           }
 
       - name: Set up Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.12'
 
@@ -195,7 +195,7 @@ jobs:
       # 2) 목적지 Pages 저장소를 별도 폴더에 checkout합니다.
       # SSH_DEPLOY_KEY는 acestarkzip.github.io 저장소에 등록된 쓰기 권한 Deploy Key여야 합니다.
       - name: Checkout GitHub Pages repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: acestarkzip/acestarkzip.github.io
           ref: main
