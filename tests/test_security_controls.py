@@ -4,6 +4,9 @@ from unittest.mock import patch
 
 from build_seo import sanitize_article_html
 from update_readme import ALLOWED_ATTACHMENT_EXTENSIONS, is_public_https_url
+from indexnow_submit import sitemap_seed_urls, urls_for_changed_paths
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 
 class SecurityControlTests(unittest.TestCase):
@@ -48,6 +51,52 @@ class SecurityControlTests(unittest.TestCase):
         self.assertNotIn("<script", cleaned)
         self.assertNotIn("onerror", cleaned)
         self.assertNotIn("alert(1)", cleaned)
+
+
+class IndexNowCoverageTests(unittest.TestCase):
+    def test_changed_korean_and_english_pages_map_to_canonical_urls(self):
+        urls = urls_for_changed_paths(
+            Path("."),
+            [
+                "index.html",
+                "blog.html",
+                "en/index.html",
+                "en/articles/index.html",
+                "en/articles/isaac-sim-05-openusd-robot-assets-ik/index.html",
+            ],
+        )
+        self.assertEqual(
+            urls,
+            [
+                "https://www.sssrobotics.com/",
+                "https://www.sssrobotics.com/blog.html",
+                "https://www.sssrobotics.com/en/",
+                "https://www.sssrobotics.com/en/articles/",
+                "https://www.sssrobotics.com/en/articles/isaac-sim-05-openusd-robot-assets-ik/",
+            ],
+        )
+
+    def test_sitemap_seed_includes_all_same_host_korean_and_english_urls(self):
+        sitemap = """<?xml version="1.0"?>
+        <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+          <url><loc>https://www.sssrobotics.com/</loc></url>
+          <url><loc>https://www.sssrobotics.com/blog.html</loc></url>
+          <url><loc>https://www.sssrobotics.com/en/</loc></url>
+          <url><loc>https://www.sssrobotics.com/en/articles/</loc></url>
+          <url><loc>https://www.sssrobotics.com/en/articles/example/</loc></url>
+          <url><loc>https://www.sssrobotics.com/posts/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/</loc></url>
+          <url><loc>https://other.example.com/ignore/</loc></url>
+        </urlset>"""
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "sitemap.xml").write_text(sitemap, encoding="utf-8")
+            urls = sitemap_seed_urls(root)
+
+        self.assertEqual(len(urls), 6)
+        self.assertIn("https://www.sssrobotics.com/en/", urls)
+        self.assertIn("https://www.sssrobotics.com/en/articles/", urls)
+        self.assertIn("https://www.sssrobotics.com/en/articles/example/", urls)
+        self.assertNotIn("https://other.example.com/ignore/", urls)
 
 
 if __name__ == "__main__":
