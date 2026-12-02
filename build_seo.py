@@ -2083,6 +2083,62 @@ def defer_web_fonts_on_static_site_pages(site_root):
 
 
 
+
+def cleanup_unreferenced_article_images(site_root) -> int:
+    """Remove generated article image variants no longer referenced by published HTML.
+
+    The SEO builder preserves immutable variants between runs. When a source image is
+    intentionally suppressed or removed from an article, its old WebP derivatives must
+    not remain publicly addressable forever.
+    """
+    root = Path(site_root).resolve()
+    image_root = root / ARTICLE_IMAGE_DIR
+    if not image_root.is_dir():
+        return 0
+
+    referenced = set()
+    image_url_pattern = re.compile(
+        r"""(?:https?://[^/"'\s<>]+)?/?images/articles/[^"'\s<>),;]+""",
+        re.IGNORECASE,
+    )
+    for html_path in root.rglob("*.html"):
+        if not html_path.is_file():
+            continue
+        try:
+            html_text = html_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+        for match in image_url_pattern.finditer(html_text):
+            candidate = match.group(0).rstrip("),;")
+            relative = unquote(urlsplit(candidate).path).lstrip("/")
+            normalized = posixpath.normpath(relative)
+            if normalized.startswith(ARTICLE_IMAGE_DIR + "/") and ".." not in Path(normalized).parts:
+                referenced.add(normalized)
+
+    removed = 0
+    image_extensions = {".webp", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff"}
+    for asset in image_root.rglob("*"):
+        if not asset.is_file() or asset.is_symlink() or asset.suffix.lower() not in image_extensions:
+            continue
+        relative = asset.relative_to(root).as_posix()
+        if relative not in referenced:
+            asset.unlink()
+            removed += 1
+
+    # Remove only empty generated subdirectories. Keep the images/articles root itself.
+    for directory in sorted(
+        (item for item in image_root.rglob("*") if item.is_dir()),
+        key=lambda item: len(item.parts),
+        reverse=True,
+    ):
+        try:
+            directory.rmdir()
+        except OSError:
+            pass
+
+    return removed
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--site-dir", default="pages-site")
@@ -2414,6 +2470,10 @@ def main():
     # the initial text/image paint on those routes.
     deferred_font_pages = defer_web_fonts_on_static_site_pages(root)
     print(f"[PERF] deferred web-font loading on {deferred_font_pages} static site pages")
+
+    # Remove stale generated image variants after all active HTML pages have been rebuilt.
+    removed_article_images = cleanup_unreferenced_article_images(root)
+    print(f"[PRIVACY] removed {removed_article_images} unreferenced article image files")
 
     # Build an authoritative lastmod map from Notion's post date. Avoid fake
     # modification timestamps: use the real date field only when it is valid.

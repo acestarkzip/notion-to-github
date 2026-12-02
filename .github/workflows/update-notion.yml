@@ -10,6 +10,7 @@ on:
       - "update_readme.py"
       - "build_seo.py"
       - "editorial_style.py"
+      - "privacy_assets.py"
       - "requirements.txt"
       - "indexnow_submit.py"
       - ".github/workflows/update-notion.yml"
@@ -267,6 +268,8 @@ jobs:
           import shutil
           from pathlib import Path
 
+          from privacy_assets import remove_suppressed_public_assets
+
           source_root = Path("TIL")
           destination_repo = Path("pages-site")
           destination_root = destination_repo / "TIL"
@@ -332,15 +335,24 @@ jobs:
               asset_folder_name = f"{relative_post_path.stem}_assets"
               old_refs = local_asset_references(old_post, asset_folder_name)
               new_refs = local_asset_references(new_post, asset_folder_name)
+              asset_dir = destination_root / relative_post_path.parent / asset_folder_name
+
+              # Preserve general assets, but always remove the exact reviewed image blobs.
+              removed_private_assets = remove_suppressed_public_assets(asset_dir)
+              for removed_path in removed_private_assets:
+                  print(
+                      f"[REMOVE REVIEWED PRIVATE ASSET] "
+                      f"{removed_path.relative_to(destination_repo).as_posix()}"
+                  )
+
               if not new_refs:
                   print(
-                      f"[ASSET CLEANUP SKIP] 새 게시글에 로컬 자산 참조가 없어 기존 자산 보존: "
+                      f"[ASSET CLEANUP SKIP] 새 게시글에 로컬 자산 참조가 없어 일반 기존 자산 보존: "
                       f"{relative_post_path.as_posix()}"
                   )
                   return
 
               stale_names = old_refs - new_refs
-              asset_dir = destination_root / relative_post_path.parent / asset_folder_name
               for name in sorted(stale_names):
                   # 폴더 탈출/하위 경로 삭제를 방지하고, 해당 폴더의 바로 아래 파일만 다룹니다.
                   if Path(name).name != name or name in {"", "README.md"}:

@@ -3,13 +3,122 @@ import unittest
 from unittest.mock import patch
 
 from build_seo import sanitize_article_html
-from update_readme import ALLOWED_ATTACHMENT_EXTENSIONS, is_public_https_url
+from update_readme import (
+    ALLOWED_ATTACHMENT_EXTENSIONS,
+    download_notion_file,
+    is_public_https_url,
+    render_file_block,
+    render_media_block_html,
+)
+from privacy_assets import (
+    SUPPRESSED_PUBLIC_ASSET,
+    SUPPRESSED_PUBLIC_IMAGE_BLOB_SHA1S,
+    git_blob_sha1_from_file,
+    remove_suppressed_public_assets,
+)
 from indexnow_submit import sitemap_seed_urls, urls_for_changed_paths
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 
 class SecurityControlTests(unittest.TestCase):
+    def test_git_blob_sha1_uses_the_git_object_header(self):
+        with TemporaryDirectory() as temp_dir:
+            sample = Path(temp_dir) / "sample.bin"
+            sample.write_bytes(b"test")
+            self.assertEqual(
+                git_blob_sha1_from_file(sample, 4),
+                "30d74d258442c7c65512eafab474568dd706c430",
+            )
+
+    def test_reviewed_public_image_blobs_are_denied(self):
+        self.assertEqual(
+            SUPPRESSED_PUBLIC_IMAGE_BLOB_SHA1S,
+            {
+                "59b6159076f0cdbeb07356cc30836bc06de6ad1c",
+                "6fdb44a264e5b2dfcf713e3200874126d7898cf6",
+                "b8c1398c547a60af6a53d791f15b08a62a4b02e3",
+            },
+        )
+
+    def test_merge_cleanup_removes_only_exact_reviewed_images(self):
+        with TemporaryDirectory() as temp_dir:
+            asset_dir = Path(temp_dir)
+            private_image = asset_dir / "01_private.png"
+            ordinary_image = asset_dir / "02_ordinary.png"
+            private_image.write_bytes(b"private")
+            ordinary_image.write_bytes(b"ordinary")
+
+            with patch(
+                "privacy_assets.git_blob_sha1_from_file",
+                side_effect=[
+                    "59b6159076f0cdbeb07356cc30836bc06de6ad1c",
+                    "0000000000000000000000000000000000000000",
+                ],
+            ):
+                removed = remove_suppressed_public_assets(asset_dir)
+
+            self.assertEqual(removed, [private_image])
+            self.assertFalse(private_image.exists())
+            self.assertTrue(ordinary_image.exists())
+
+    def test_suppressed_image_blocks_are_not_replaced_with_notion_urls(self):
+        block = {
+            "id": "reviewed-image-block",
+            "image": {
+                "file": {"url": "https://files.example.com/sensitive.png"},
+                "caption": [],
+                "name": "sensitive.png",
+            },
+        }
+        with TemporaryDirectory() as temp_dir:
+            with patch("update_readme.download_notion_file", return_value=SUPPRESSED_PUBLIC_ASSET):
+                markdown_output = render_file_block(
+                    block, "image", Path(temp_dir), asset_index=1, context_label="Reviewed image"
+                )
+                html_output = render_media_block_html(
+                    block, "image", Path(temp_dir), asset_counter=[0]
+                )
+        self.assertEqual(markdown_output, "")
+        self.assertEqual(html_output, "")
+
+    def test_failed_image_download_is_omitted_instead_of_falling_back_to_source_url(self):
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("update_readme.DOWNLOAD_NOTION_FILES", True),
+                patch("update_readme.is_public_https_url", return_value=True),
+                patch("update_readme.SESSION.get", side_effect=OSError("network unavailable")),
+            ):
+                result = download_notion_file(
+                    "https://files.example.com/sensitive.png",
+                    "unverified-image-block",
+                    Path(temp_dir),
+                    "sensitive.png",
+                    asset_index=1,
+                    asset_kind="image",
+                )
+
+        self.assertEqual(result, SUPPRESSED_PUBLIC_ASSET)
+        self.assertEqual(list(Path(temp_dir).glob("*.png")), [])
+
+    def test_non_image_download_failure_keeps_existing_fallback_behavior(self):
+        with TemporaryDirectory() as temp_dir:
+            with (
+                patch("update_readme.DOWNLOAD_NOTION_FILES", True),
+                patch("update_readme.is_public_https_url", return_value=True),
+                patch("update_readme.SESSION.get", side_effect=OSError("network unavailable")),
+            ):
+                result = download_notion_file(
+                    "https://files.example.com/document.pdf",
+                    "ordinary-file-block",
+                    Path(temp_dir),
+                    "document.pdf",
+                    asset_index=1,
+                    asset_kind="file",
+                )
+
+        self.assertIsNone(result)
+
     def test_only_public_https_urls_are_accepted(self):
         self.assertFalse(is_public_https_url("http://example.com/file.png"))
         self.assertFalse(is_public_https_url("https://user:pass@prod-files-secure.s3.us-west-2.amazonaws.com/file.png"))

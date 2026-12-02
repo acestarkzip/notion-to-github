@@ -5,6 +5,7 @@ from pathlib import Path
 from PIL import Image
 
 from build_seo import (
+    cleanup_unreferenced_article_images,
     optimize_article_image,
     optimize_site_brand_assets,
     normalize_site_favicon_links,
@@ -137,6 +138,39 @@ class ResponsiveArticleImageTests(unittest.TestCase):
                 with Image.open(root / relative) as image:
                     variant_widths.append(image.width)
             self.assertEqual(variant_widths, sorted(variant_widths))
+
+    def test_stale_generated_article_image_variants_are_removed(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            current_dir = root / "images" / "articles" / "current-post"
+            stale_dir = root / "images" / "articles" / "old-post"
+            current_dir.mkdir(parents=True)
+            stale_dir.mkdir(parents=True)
+
+            keep = current_dir / "image-01-keep.webp"
+            keep_variant = current_dir / "image-01-keep-480.webp"
+            orphan = current_dir / "image-02-orphan.webp"
+            inactive = stale_dir / "image-01-inactive.webp"
+            for item in (keep, keep_variant, orphan, inactive):
+                item.write_bytes(b"test-image")
+
+            article = root / "posts" / "current-post" / "index.html"
+            article.parent.mkdir(parents=True)
+            article.write_text(
+                '<img src="https://www.sssrobotics.com/images/articles/current-post/image-01-keep.webp?width=900" '
+                'srcset="/images/articles/current-post/image-01-keep-480.webp 480w">',
+                encoding="utf-8",
+            )
+
+            removed = cleanup_unreferenced_article_images(root)
+
+            self.assertEqual(removed, 2)
+            self.assertTrue(keep.is_file())
+            self.assertTrue(keep_variant.is_file())
+            self.assertFalse(orphan.exists())
+            self.assertFalse(inactive.exists())
+            self.assertTrue(current_dir.is_dir())
+            self.assertFalse(stale_dir.exists())
 
     def test_brand_assets_are_generated_without_overwriting_sources(self):
         with tempfile.TemporaryDirectory() as temp_dir:
