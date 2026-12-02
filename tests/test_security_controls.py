@@ -15,6 +15,7 @@ from privacy_assets import (
     SUPPRESSED_PUBLIC_IMAGE_BLOB_SHA1S,
     git_blob_sha1_from_file,
     remove_suppressed_public_assets,
+    remove_suppressed_public_assets_recursively,
 )
 from indexnow_submit import sitemap_seed_urls, urls_for_changed_paths
 from pathlib import Path
@@ -61,6 +62,48 @@ class SecurityControlTests(unittest.TestCase):
             self.assertEqual(removed, [private_image])
             self.assertFalse(private_image.exists())
             self.assertTrue(ordinary_image.exists())
+
+    def test_recursive_privacy_sweep_removes_duplicate_images_and_markdown_references(self):
+        with TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir) / "TIL"
+            old_page_dir = root / "2026" / "11" / "old-title_assets"
+            duplicate_page_dir = root / "2026" / "11" / "duplicate-title_assets"
+            old_page_dir.mkdir(parents=True)
+            duplicate_page_dir.mkdir(parents=True)
+
+            private_a = old_page_dir / "01_private.png"
+            private_b = duplicate_page_dir / "01_private.png"
+            ordinary = old_page_dir / "02_ordinary.png"
+            for path in (private_a, private_b):
+                path.write_bytes(b"same-reviewed-private-image")
+            ordinary.write_bytes(b"ordinary-image")
+
+            private_digest = git_blob_sha1_from_file(private_a)
+            old_markdown = root / "2026" / "11" / "old-title.md"
+            duplicate_markdown = root / "2026" / "11" / "duplicate-title.md"
+            ordinary_ref = '<p class="notion-image"><img src="./old-title_assets/02_ordinary.png"></p>\\n'
+            old_markdown.write_text(
+                '# Old post\\n\\n'
+                '<p class="notion-image"><img src="./old-title_assets/01_private.png"></p>\\n'
+                + ordinary_ref,
+                encoding="utf-8",
+            )
+            duplicate_markdown.write_text(
+                '# Duplicate post\\n\\n'
+                '[![private](./duplicate-title_assets/01_private.png)](source.png)\\n',
+                encoding="utf-8",
+            )
+
+            with patch("privacy_assets.SUPPRESSED_PUBLIC_IMAGE_BLOB_SHA1S", {private_digest}):
+                removed = remove_suppressed_public_assets_recursively(root)
+
+            self.assertEqual(removed, [private_a, private_b])
+            self.assertFalse(private_a.exists())
+            self.assertFalse(private_b.exists())
+            self.assertTrue(ordinary.is_file())
+            self.assertNotIn("01_private.png", old_markdown.read_text(encoding="utf-8"))
+            self.assertIn("02_ordinary.png", old_markdown.read_text(encoding="utf-8"))
+            self.assertNotIn("01_private.png", duplicate_markdown.read_text(encoding="utf-8"))
 
     def test_suppressed_image_blocks_are_not_replaced_with_notion_urls(self):
         block = {
