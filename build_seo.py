@@ -182,6 +182,509 @@ def safe_slug(page_id):
     return value.replace("-", "").lower()
 
 
+
+
+LEGACY_REDIRECT_MARKER = "<!-- SSS_ROBOTICS_LEGACY_URL_REDIRECT -->"
+SLUG_MAP_SCHEMA_VERSION = 1
+SLUG_MAP_NAME = "seo-slugs.json"
+
+KOREAN_SLUG_TERMS = {
+    "강화학습": "reinforcement learning",
+    "머신러닝": "machine learning",
+    "딥러닝": "deep learning",
+    "컴퓨터 비전": "computer vision",
+    "자율주행": "autonomous driving",
+    "로보틱스": "robotics",
+    "인공지능": "artificial intelligence",
+    "휴머노이드": "humanoid",
+    "시뮬레이션": "simulation",
+    "하드웨어": "hardware",
+    "아키텍처": "architecture",
+    "알고리즘": "algorithm",
+    "네트워크": "network",
+    "자동화": "automation",
+    "최적화": "optimization",
+    "구현": "implementation",
+    "설계": "design",
+    "실시간": "real time",
+    "연동": "integration",
+    "센서": "sensor",
+    "카메라": "camera",
+    "라이다": "lidar",
+    "데이터": "data",
+    "이미지": "image",
+    "객체": "object",
+    "탐지": "detection",
+    "분류": "classification",
+    "예측": "prediction",
+    "모델": "model",
+    "학습": "learning",
+    "분석": "analysis",
+    "처리": "processing",
+    "제어": "control",
+    "통신": "communication",
+    "프로젝트": "project",
+    "개발": "development",
+    "환경": "environment",
+    "서버": "server",
+    "리눅스": "linux",
+    "우분투": "ubuntu",
+    "파이썬": "python",
+    "기초": "fundamentals",
+    "기본": "fundamentals",
+    "심화": "advanced",
+    "개요": "overview",
+    "실습": "lab",
+    "가이드": "guide",
+    "비교": "comparison",
+    "활용": "application",
+    "구성": "configuration",
+    "구조": "structure",
+    "핵심": "core",
+    "원리": "principles",
+    "성능": "performance",
+    "보안": "security",
+    "권한": "permissions",
+    "파일": "file",
+    "프로세스": "process",
+    "컨테이너": "container",
+    "클라우드": "cloud",
+    "강의": "course",
+    "실무": "practical",
+    "사례": "case study",
+    "현장": "field",
+    "리포트": "report",
+    "에셋": "assets",
+    "자산": "assets",
+    "장애물": "obstacle",
+    "경로": "path",
+    "계층": "hierarchy",
+    "씬": "scene",
+    "그래프": "graph",
+    "메모리": "memory",
+    "연산": "computing",
+    "함수": "functions",
+    "포인터": "pointers",
+    "문자열": "strings",
+    "라이브러리": "library",
+    "표준": "standard",
+    "자료형": "data types",
+    "반복문": "loops",
+    "조건문": "conditionals",
+    "예외": "exceptions",
+    "테스트": "testing",
+    "검증": "validation",
+    "기술": "engineering",
+    "기록": "documentation",
+    "콘텐츠": "content",
+    "시장": "market",
+    "동향": "trends",
+}
+
+SLUG_STOP_WORDS = {
+    "a", "an", "and", "are", "as", "at", "by", "for", "from", "how",
+    "in", "into", "is", "of", "on", "or", "the", "to", "using", "with",
+    "why", "what", "및", "the",
+}
+
+
+def is_valid_article_slug(value):
+    value = str(value or "").strip()
+    return bool(
+        len(value) <= 90
+        and re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", value)
+    )
+
+
+def article_slug(post):
+    value = str(post.get("seo_slug") or "").strip()
+    if not is_valid_article_slug(value):
+        raise ValueError(
+            f"Article has no valid SEO slug: {post.get('notion_page_id')!r}"
+        )
+    return value
+
+
+def generate_article_slug(post, page_id):
+    """Create a readable ASCII URL segment from the article title and topic tags."""
+    title = str(post.get("title") or "")
+    tags = notion_tag_names(post)
+    source = title + " " + " ".join(str(tag) for tag in tags)
+
+    replacements = (
+        (r"open\s*usd", " openusd "),
+        (r"isaac\s*sim", " isaac sim "),
+        (r"isaac\s*lab", " isaac lab "),
+        (r"ros\s*2", " ros2 "),
+        (r"c\+\+", " cpp "),
+        (r"c\s*#", " csharp "),
+        (r"3d", " 3d "),
+    )
+    for pattern, replacement in replacements:
+        source = re.sub(pattern, replacement, source, flags=re.I)
+
+    for korean, english in sorted(
+        KOREAN_SLUG_TERMS.items(), key=lambda item: len(item[0]), reverse=True
+    ):
+        source = source.replace(korean, " " + english + " ")
+
+    words = re.findall(r"[a-z0-9]+", source.lower())
+    normalized = []
+    for word in words:
+        if word in SLUG_STOP_WORDS or word in normalized:
+            continue
+        normalized.append(word)
+
+    # Preserve the most informative title terms; tags are already appended as
+    # a fallback source when a Korean title contains few Latin/technical tokens.
+    normalized = normalized[:10]
+    slug = "-".join(normalized).strip("-")
+    if not slug:
+        slug = "technical-note"
+    slug = slug[:90].rstrip("-")
+    if len(slug) < 3:
+        slug = "technical-note"
+    return slug
+
+
+def load_or_create_article_slugs(site_root, posts):
+    """Persist one readable, immutable Korean slug per Notion page ID."""
+    map_path = Path(site_root) / SLUG_MAP_NAME
+    stored = {}
+    if map_path.is_file():
+        try:
+            payload = json.loads(map_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            raise RuntimeError(f"Cannot read {SLUG_MAP_NAME}: {error}") from error
+        if not isinstance(payload, dict) or not isinstance(payload.get("pages"), dict):
+            raise RuntimeError(
+                f"{SLUG_MAP_NAME} must contain an object named 'pages'; refusing to reset URL mappings"
+            )
+        stored = payload["pages"]
+
+    page_records = {}
+    reserved = {}
+    for raw_id, raw_record in stored.items():
+        page_id = safe_slug(raw_id)
+        if isinstance(raw_record, dict):
+            record = dict(raw_record)
+            existing_slug = str(record.get("ko") or record.get("slug") or "").strip()
+        elif isinstance(raw_record, str):
+            record = {"ko": raw_record}
+            existing_slug = raw_record.strip()
+        else:
+            raise RuntimeError(f"Invalid slug-map entry for Notion page {page_id}")
+        if not is_valid_article_slug(existing_slug):
+            raise RuntimeError(
+                f"Invalid stored Korean slug for Notion page {page_id}: {existing_slug!r}"
+            )
+        if existing_slug in reserved and reserved[existing_slug] != page_id:
+            raise RuntimeError(
+                f"Duplicate stored SEO slug {existing_slug!r} maps to multiple Notion pages"
+            )
+        reserved[existing_slug] = page_id
+        record["ko"] = existing_slug
+        page_records[page_id] = record
+
+    slug_by_id = {}
+    for post in posts:
+        page_id = safe_slug(post.get("notion_page_id"))
+        record = page_records.get(page_id, {})
+        slug = str(record.get("ko") or "").strip()
+        if not slug:
+            slug = generate_article_slug(post, page_id)
+            owner = reserved.get(slug)
+            if owner and owner != page_id:
+                slug = f"{slug}-{page_id[:6]}"
+            if slug in reserved and reserved[slug] != page_id:
+                raise RuntimeError(
+                    f"Could not allocate a unique SEO slug for Notion page {page_id}"
+                )
+            reserved[slug] = page_id
+        record["ko"] = slug
+        english_path = ENGLISH_ARTICLE_PATHS.get(page_id)
+        if english_path:
+            record["en"] = english_path
+        page_records[page_id] = record
+        post["seo_slug"] = slug
+        slug_by_id[page_id] = slug
+
+    output = {
+        "schema_version": SLUG_MAP_SCHEMA_VERSION,
+        "strategy": "stable-notion-page-id-to-readable-url",
+        "pages": {
+            page_id: page_records[page_id]
+            for page_id in sorted(page_records)
+        },
+    }
+    temporary = map_path.with_suffix(".json.tmp")
+    temporary.write_text(
+        json.dumps(output, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    temporary.replace(map_path)
+    return slug_by_id
+
+
+def is_generated_legacy_article_page(old_text, old_id):
+    if GENERATED_MARKER in old_text or LEGACY_REDIRECT_MARKER in old_text:
+        return True
+    if not re.fullmatch(r"[0-9a-f]{32}", str(old_id or "")):
+        return False
+    expected_canonical = f"{SITE_URL}/posts/{old_id}/"
+    canonical_match = re.search(
+        r"<link\s+rel=[\"']canonical[\"']\s+href=[\"']([^\"']+)[\"']",
+        old_text,
+        flags=re.I,
+    )
+    has_blogposting = re.search(r'"@type"\s*:\s*"BlogPosting"', old_text)
+    author_pattern = (
+        r"<meta\s+name=[\"']author[\"']\s+content=[\"']"
+        + re.escape(BRAND)
+        + r"[\"']"
+    )
+    return bool(
+        canonical_match
+        and canonical_match.group(1) == expected_canonical
+        and has_blogposting
+        and re.search(author_pattern, old_text, flags=re.I)
+    )
+
+
+def write_legacy_article_redirect(site_root, page_id, slug, title):
+    """Replace an existing generated ID-based article with a zero-second redirect page.
+
+    GitHub Pages static hosting does not let this workflow set an HTTP 301 status.
+    The legacy URL therefore remains available as a lightweight redirect document.
+    """
+    legacy_path = Path(site_root) / "posts" / page_id / "index.html"
+    if not legacy_path.is_file():
+        return False
+    try:
+        old_text = legacy_path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise RuntimeError(f"Cannot read legacy article page {legacy_path}: {error}") from error
+    if not is_generated_legacy_article_page(old_text, page_id):
+        print(
+            f"[WARN] legacy URL was not overwritten because the page is not recognized "
+            f"as a generated article: {legacy_path}"
+        )
+        return False
+
+    target = f"{SITE_URL}/posts/{slug}/"
+    title_text = esc(title or "기술 문서")
+    script_target = json.dumps(target, ensure_ascii=False).replace("</", "<\\/")
+    redirect_html = f"""<!doctype html>
+{LEGACY_REDIRECT_MARKER}
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="refresh" content="0; url={esc(target)}">
+  <link rel="canonical" href="{esc(target)}">
+  <title>{title_text} | S급 로봇 연구소</title>
+  <script>window.location.replace({script_target});</script>
+</head>
+<body>
+  <p>이 기술 문서의 주소가 변경되었습니다.</p>
+  <p><a href="{esc(target)}">새 기술 문서 주소로 이동</a></p>
+</body>
+</html>
+"""
+    legacy_path.write_text(redirect_html, encoding="utf-8", newline="\n")
+    return True
+
+
+def update_english_article_hreflang(site_root, slug_by_id):
+    """Keep each manually published English article paired with its Korean slug."""
+    link_pattern = re.compile(r"<link\b[^>]*>", re.I)
+    anchor_pattern = re.compile(r"<a\b[^>]*>", re.I)
+    changed = 0
+    for page_id, english_path in ENGLISH_ARTICLE_PATHS.items():
+        page_path = Path(site_root) / english_path.lstrip("/")
+        if not page_path.is_file():
+            raise RuntimeError(f"Missing English article paired with Korean post {page_id}: {page_path}")
+        korean_slug = slug_by_id.get(page_id)
+        if not korean_slug:
+            # Keep the existing bilingual page intact if its Korean edition is not active.
+            continue
+        korean_url = f"{SITE_URL}/posts/{korean_slug}/"
+        content = page_path.read_text(encoding="utf-8")
+        replacements = {"hreflang": 0, "switch": 0}
+
+        def update_link(match):
+            tag = match.group(0)
+            if (
+                re.search(r"\brel=[\"']alternate[\"']", tag, re.I)
+                and re.search(r"\bhreflang=[\"']ko[\"']", tag, re.I)
+            ):
+                updated = re.sub(
+                    r"(\bhref\s*=\s*)([\"']).*?\2",
+                    lambda href_match: href_match.group(1)
+                    + href_match.group(2)
+                    + esc(korean_url)
+                    + href_match.group(2),
+                    tag,
+                    count=1,
+                    flags=re.I,
+                )
+                replacements["hreflang"] += 1
+                return updated
+            return tag
+
+        content = link_pattern.sub(update_link, content)
+
+        def update_switch(match):
+            tag = match.group(0)
+            if (
+                re.search(r"\bclass=[\"'][^\"']*\blanguage-switch\b", tag, re.I)
+                and re.search(r"\blang=[\"']ko[\"']", tag, re.I)
+            ):
+                updated = re.sub(
+                    r"(\bhref\s*=\s*)([\"']).*?\2",
+                    lambda href_match: href_match.group(1)
+                    + href_match.group(2)
+                    + esc(korean_url)
+                    + href_match.group(2),
+                    tag,
+                    count=1,
+                    flags=re.I,
+                )
+                replacements["switch"] += 1
+                return updated
+            return tag
+
+        content = anchor_pattern.sub(update_switch, content)
+        if replacements["hreflang"] != 1 or replacements["switch"] != 1:
+            raise RuntimeError(
+                f"Expected one Korean hreflang and language switch in {page_path}; "
+                f"found {replacements}"
+            )
+        page_path.write_text(content, encoding="utf-8", newline="\n")
+        validate_blogposting_page(content, english_url=SITE_URL + english_path)
+        changed += 1
+    return changed
+
+
+def extract_jsonld_objects(page_text):
+    objects = []
+    pattern = re.compile(
+        r"<script\b[^>]*type=[\"']application/ld\+json[\"'][^>]*>(.*?)</script>",
+        re.I | re.S,
+    )
+    for match in pattern.finditer(str(page_text or "")):
+        try:
+            value = json.loads(match.group(1).strip())
+        except json.JSONDecodeError:
+            continue
+        if isinstance(value, dict):
+            objects.append(value)
+        elif isinstance(value, list):
+            objects.extend(item for item in value if isinstance(item, dict))
+    return objects
+
+
+def validate_blogposting_page(page_text, canonical=None, english_url=None):
+    """Fail the build if an article's canonical or essential Article schema is incomplete."""
+    canonical_match = re.search(
+        r"<link\s+rel=[\"']canonical[\"']\s+href=[\"']([^\"']+)[\"']",
+        page_text,
+        re.I,
+    )
+    actual_canonical = canonical_match.group(1) if canonical_match else ""
+    if canonical and actual_canonical != canonical:
+        raise RuntimeError(
+            f"Article canonical mismatch: expected {canonical!r}, got {actual_canonical!r}"
+        )
+    objects = extract_jsonld_objects(page_text)
+    article = next(
+        (item for item in objects if item.get("@type") in {"BlogPosting", "Article"}),
+        None,
+    )
+    if not article:
+        raise RuntimeError("Article page is missing BlogPosting/Article JSON-LD")
+    required = ("headline", "description", "image", "author", "publisher", "datePublished", "dateModified", "mainEntityOfPage")
+    missing = [key for key in required if not article.get(key)]
+    if missing:
+        raise RuntimeError("Article JSON-LD is missing required fields: " + ", ".join(missing))
+    images = article.get("image")
+    if not isinstance(images, list) or not images or not str(images[0]).startswith(("https://", "http://")):
+        raise RuntimeError("Article JSON-LD image must contain an absolute HTTP(S) image URL")
+    if not isinstance(article.get("author"), dict) or not isinstance(article.get("publisher"), dict):
+        raise RuntimeError("Article JSON-LD author and publisher must be structured objects")
+    if article.get("inLanguage") not in {"ko-KR", "en"}:
+        raise RuntimeError(f"Unexpected Article JSON-LD language: {article.get('inLanguage')!r}")
+    if english_url:
+        expected_ko = re.search(
+            r"<link\b(?=[^>]*\brel=[\"']alternate[\"'])(?=[^>]*\bhreflang=[\"']ko[\"'])[^>]*\bhref=[\"']([^\"']+)[\"']",
+            page_text,
+            re.I,
+        )
+        if not expected_ko:
+            raise RuntimeError("English article is missing its reciprocal Korean hreflang link")
+        if SITE_URL + "/posts/" not in expected_ko.group(1):
+            raise RuntimeError("English article Korean hreflang does not point to the Korean article path")
+    return article
+
+
+def update_archive_collection_jsonld(site_root, relative_path, canonical, name, description, language, entries):
+    """Add CollectionPage/ItemList JSON-LD to an archive page without duplicating scripts."""
+    schema = {
+        "@context": "https://schema.org",
+        "@type": "CollectionPage",
+        "@id": canonical + "#collection",
+        "url": canonical,
+        "name": name,
+        "description": description,
+        "inLanguage": language,
+        "mainEntity": {
+            "@type": "ItemList",
+            "itemListOrder": "https://schema.org/ItemListOrderDescending",
+            "numberOfItems": len(entries),
+            "itemListElement": [
+                {
+                    "@type": "ListItem",
+                    "position": position,
+                    "item": {
+                        "@type": "Article",
+                        "@id": entry["url"] + "#article",
+                        "headline": entry["title"],
+                        "url": entry["url"],
+                    },
+                }
+                for position, entry in enumerate(entries, start=1)
+            ],
+        },
+    }
+    encoded = json.dumps(schema, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    block = (
+        "<!-- SSS_ROBOTICS_ARCHIVE_JSONLD -->\n"
+        '<script type="application/ld+json" id="sss-robotics-archive-schema">'
+        + encoded
+        + "</script>"
+    )
+    page_path = Path(site_root) / relative_path
+    if not page_path.is_file():
+        raise RuntimeError(f"Missing archive page for CollectionPage JSON-LD: {page_path}")
+    content = page_path.read_text(encoding="utf-8")
+    marker_pattern = re.compile(
+        r"<!-- SSS_ROBOTICS_ARCHIVE_JSONLD -->\s*<script\b[^>]*id=[\"']sss-robotics-archive-schema[\"'][^>]*>.*?</script>",
+        re.I | re.S,
+    )
+    if marker_pattern.search(content):
+        content = marker_pattern.sub(lambda _match: block, content, count=1)
+    else:
+        head_end = re.search(r"</head\s*>", content, re.I)
+        if not head_end:
+            raise RuntimeError(f"Archive page has no </head>: {page_path}")
+        content = content[:head_end.start()] + block + "\n" + content[head_end.start():]
+    page_path.write_text(content, encoding="utf-8", newline="\n")
+    parsed = extract_jsonld_objects(content)
+    if not any(item.get("@type") == "CollectionPage" for item in parsed):
+        raise RuntimeError(f"CollectionPage JSON-LD was not written to {page_path}")
+
+
+
 def trim_description(value, max_chars=155):
     """Normalize and cap a search description without cutting a word in half."""
     value = html.unescape(str(value or ""))
@@ -385,7 +888,7 @@ def render_related_posts_html(source_post, candidates):
 
     cards = []
     for post in related:
-        page_id = safe_slug(post.get("notion_page_id"))
+        page_id = article_slug(post)
         title = esc(post.get("title") or "관련 기술 문서")
         memo = esc(trim_description(post.get("memo") or "", max_chars=110))
         date_value = esc(str(post.get("date") or ""))
@@ -422,7 +925,7 @@ def archive_category(post):
         return "MACHINE LEARNING"
     if "github" in title or "git" in title:
         return "DEVELOPMENT"
-    return "LEARNING NOTE"
+    return "TECHNICAL NOTE"
 
 
 def render_static_archive_html(posts):
@@ -430,7 +933,7 @@ def render_static_archive_html(posts):
     items = []
     total = len(posts)
     for index, post in enumerate(posts):
-        page_id = safe_slug(post.get("notion_page_id"))
+        page_id = article_slug(post)
         title = esc(post.get("title") or "Untitled")
         memo = esc(trim_description(post.get("memo") or "", max_chars=155))
         date_value = str(post.get("date") or "")
@@ -800,6 +1303,10 @@ def main():
         raise SystemExit("Refusing to build from a non-authoritative blog index")
 
     template = template_path.read_text(encoding="utf-8")
+    slug_by_id = load_or_create_article_slugs(root, index["posts"])
+    # Expose the stable path in the public index so the browser-side archive
+    # renderer uses exactly the same URL as the static HTML and RSS generator.
+    index_path.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     urls = {SITE_URL + "/", SITE_URL + "/blog.html"}
     urls.update(SITE_URL + path for path in ENGLISH_STATIC_PATHS)
     generated = 0
@@ -818,8 +1325,8 @@ def main():
             continue
         if (root / indexed_path).is_file():
             available_posts.append(indexed_post)
-            post_id_by_path[posixpath.normpath(indexed_path.as_posix()).lower()] = safe_slug(
-                indexed_post.get("notion_page_id")
+            post_id_by_path[posixpath.normpath(indexed_path.as_posix()).lower()] = article_slug(
+                indexed_post
             )
     if len(raw_ids) != len(set(raw_ids)):
         raise RuntimeError("Duplicate Notion page IDs detected in blog-index.json")
@@ -864,7 +1371,8 @@ def main():
                 + ", ".join(final_missing[:10])
             )
 
-        canonical = f"{SITE_URL}/posts/{page_id}/"
+        slug = article_slug(post)
+        canonical = f"{SITE_URL}/posts/{slug}/"
         page = template
         # The post.html template uses a lowercase doctype. Match HTML doctype
         # case-insensitively so the generated-page marker is always inserted.
@@ -977,7 +1485,7 @@ def main():
         page = page.replace(loading, body)
         page = page.replace('<script src="/js/post.js" defer></script>', "")
 
-        out = root / "posts" / page_id / "index.html"
+        out = root / "posts" / slug / "index.html"
         out.parent.mkdir(parents=True, exist_ok=True)
         # Fail the build rather than publishing an article whose TOC has dangling links.
         if toc_link_count != anchor_count:
@@ -988,8 +1496,9 @@ def main():
                 )
         if '"@type":"BlogPosting"' not in jsonld_script:
             raise RuntimeError(f"BlogPosting JSON-LD missing for {page_id}")
-        out.write_text(page, encoding="utf-8")
-        rss_content_by_id[page_id] = {"body": body, "description": desc, "title": title, "tags": tags}
+        validate_blogposting_page(page, canonical=canonical)
+        out.write_text(page, encoding="utf-8", newline="\n")
+        rss_content_by_id[page_id] = {"body": body, "description": desc, "title": title, "tags": tags, "slug": slug}
         urls.add(canonical)
         generated += 1
 
@@ -997,38 +1506,24 @@ def main():
         if (root / name).is_file():
             urls.add(f"{SITE_URL}/{name}")
 
-    # Remove only inactive generated SEO pages. New pages carry an explicit marker.
-    # Older pages may not have the marker because the prior doctype replacement was
-    # case-sensitive; recognize those legacy pages only when their canonical URL,
-    # BlogPosting schema, and generated author metadata all match their folder ID.
-    def is_generated_seo_page(old_page, old_text, old_id):
-        if not re.fullmatch(r"[0-9a-f]{32}", old_id):
-            return False
-        if GENERATED_MARKER in old_text:
-            return True
+    # Preserve already-published ID-based URLs as lightweight redirects to their
+    # readable canonical paths. Only pages positively identified as generated SEO
+    # pages are replaced; manually authored content is never overwritten.
+    redirected_legacy = 0
+    for post in index["posts"]:
+        page_id = safe_slug(post.get("notion_page_id"))
+        if write_legacy_article_redirect(root, page_id, article_slug(post), post.get("title")):
+            redirected_legacy += 1
 
-        expected_canonical = f"{SITE_URL}/posts/{old_id}/"
-        canonical_match = re.search(
-            r"<link\s+rel=[\"']canonical[\"']\s+href=[\"']([^\"']+)[\"']",
-            old_text,
-            flags=re.I,
-        )
-        has_blogposting = re.search(r'"@type"\s*:\s*"BlogPosting"', old_text)
-        author_pattern = (
-            r"<meta\s+name=[\"']author[\"']\s+content=[\"']"
-            + re.escape(BRAND)
-            + r"[\"']"
-        )
-        has_generated_author = re.search(author_pattern, old_text, flags=re.I)
-        return bool(
-            canonical_match
-            and canonical_match.group(1) == expected_canonical
-            and has_blogposting
-            and has_generated_author
-        )
+    # Remove only inactive pages generated by this SEO pipeline. This includes both
+    # old ID directories and new readable-slug directories, but never manual pages.
+    def is_generated_seo_page(old_page, old_text, old_id):
+        return is_generated_legacy_article_page(old_text, old_id)
 
     active_ids = {safe_slug(post.get("notion_page_id")) for post in index["posts"]
                   if post.get("notion_page_id")}
+    active_slugs = {article_slug(post) for post in index["posts"]
+                    if post.get("notion_page_id")}
     posts_root = root / "posts"
     if posts_root.exists():
         for old_page in posts_root.glob("*/index.html"):
@@ -1036,16 +1531,67 @@ def main():
                 old_text = old_page.read_text(encoding="utf-8")
             except OSError:
                 continue
-            old_id = old_page.parent.name.lower()
-            if old_id not in active_ids and is_generated_seo_page(old_page, old_text, old_id):
+            old_folder = old_page.parent.name.lower()
+            if (
+                old_folder not in active_ids
+                and old_folder not in active_slugs
+                and is_generated_seo_page(old_page, old_text, old_folder)
+            ):
                 old_page.unlink()
                 try:
                     old_page.parent.rmdir()
                 except OSError:
                     pass
-                print(f"[SEO] removed stale generated page: {old_id}")
+                print(f"[SEO] removed stale generated page: {old_folder}")
 
+    english_pairs_updated = update_english_article_hreflang(root, slug_by_id)
     update_blog_archive_html(root, available_posts)
+
+    korean_archive_entries = [
+        {
+            "title": str(post.get("title") or "기술 문서"),
+            "url": f"{SITE_URL}/posts/{article_slug(post)}/",
+        }
+        for post in available_posts
+    ]
+    update_archive_collection_jsonld(
+        root,
+        "blog.html",
+        SITE_URL + "/blog.html",
+        "로봇 시뮬레이션 기술 아카이브 | S급 로봇 연구소",
+        DEFAULT_DESCRIPTION,
+        "ko-KR",
+        korean_archive_entries,
+    )
+
+    english_archive_entries = []
+    for page_id, english_path in ENGLISH_ARTICLE_PATHS.items():
+        english_page = root / english_path.lstrip("/")
+        if not english_page.is_file():
+            continue
+        english_text = english_page.read_text(encoding="utf-8")
+        english_article = next(
+            (item for item in extract_jsonld_objects(english_text)
+             if item.get("@type") in {"BlogPosting", "Article"}),
+            None,
+        )
+        english_title = str(
+            (english_article or {}).get("headline") or Path(english_path).name
+        )
+        english_archive_entries.append({
+            "title": english_title,
+            "url": SITE_URL + english_path,
+        })
+        validate_blogposting_page(english_text, english_url=SITE_URL + english_path)
+    update_archive_collection_jsonld(
+        root,
+        "en/articles/index.html",
+        SITE_URL + "/en/articles/",
+        "Technical Library | SSS Robotics",
+        "Technical documentation and implementation case studies on Isaac Sim, OpenUSD, ROS 2, and Physical AI robotics.",
+        "en",
+        english_archive_entries,
+    )
 
     # Build an authoritative lastmod map from Notion's post date. Avoid fake
     # modification timestamps: use the real date field only when it is valid.
@@ -1053,7 +1599,8 @@ def main():
     for post in index["posts"]:
         try:
             page_id = safe_slug(post.get("notion_page_id"))
-            lastmods[f"{SITE_URL}/posts/{page_id}/"] = normalize_iso_datetime(
+            slug = article_slug(post)
+            lastmods[f"{SITE_URL}/posts/{slug}/"] = normalize_iso_datetime(
                 post.get("last_edited_time"), str(post.get("date", ""))
             )[:10]
         except (ValueError, TypeError):
@@ -1101,13 +1648,14 @@ def main():
         try:
             post_date = date_cls.fromisoformat(str(post.get("date", ""))[:10])
             page_id = safe_slug(post.get("notion_page_id"))
+            slug = article_slug(post)
         except (ValueError, TypeError):
             continue
         content = rss_content_by_id.get(page_id)
         if not content:
             print(f"[WARN] RSS skips post without generated static page: {page_id}")
             continue
-        dated_posts.append((post_date, post, f"{SITE_URL}/posts/{page_id}/", content))
+        dated_posts.append((post_date, post, f"{SITE_URL}/posts/{slug}/", content))
     dated_posts.sort(key=lambda item: (item[0], item[2]), reverse=True)
     for post_date, post, link, content in dated_posts:
         item = ET.SubElement(channel, "item")
@@ -1131,7 +1679,7 @@ def main():
     sitemap_locs = [node.text for node in sitemap_check.findall("sm:url/sm:loc", ns)]
     if len(sitemap_locs) != len(set(sitemap_locs)):
         raise RuntimeError("Duplicate URL detected in sitemap.xml")
-    expected_post_urls = {f"{SITE_URL}/posts/{safe_slug(p.get('notion_page_id'))}/" for p in index["posts"]}
+    expected_post_urls = {f"{SITE_URL}/posts/{article_slug(p)}/" for p in index["posts"]}
     missing_urls = expected_post_urls.difference(sitemap_locs)
     if missing_urls:
         raise RuntimeError("Sitemap is missing active post URLs: " + ", ".join(sorted(missing_urls)))
@@ -1157,7 +1705,8 @@ def main():
     print(
         f"[SEO] generated {generated} static posts; sitemap URLs={len(sitemap_locs)}; "
         f"RSS items={len(rss_items)} (full content); BlogPosting JSON-LD={generated}; "
-        f"English pages={len(ENGLISH_STATIC_PATHS)}"
+        f"English pages={len(ENGLISH_STATIC_PATHS)}; legacy redirects={redirected_legacy}; "
+        f"English/Korean pairs updated={english_pairs_updated}"
     )
 
 
