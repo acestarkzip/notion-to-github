@@ -7,11 +7,25 @@ from PIL import Image
 from build_seo import (
     optimize_article_image,
     optimize_site_brand_assets,
+    normalize_site_favicon_links,
     rewrite_local_links,
 )
 
 
 class ResponsiveArticleImageTests(unittest.TestCase):
+    def test_favicon_normalizer_accepts_optimized_icon_set(self):
+        source = """<html><head>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="apple-touch-icon" href="/favicon.png">
+</head><body></body></html>"""
+
+        normalized = normalize_site_favicon_links(source, "favicon-test")
+        self.assertIn('href="/favicon.ico" sizes="any"', normalized)
+        self.assertIn('href="/favicon-64.png"', normalized)
+        self.assertIn('href="/apple-touch-icon.png"', normalized)
+        self.assertEqual(normalized.count('rel="icon"'), 2)
+        self.assertEqual(normalized.count('rel="apple-touch-icon"'), 1)
+
     def test_article_images_get_responsive_srcset_and_sizes(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
