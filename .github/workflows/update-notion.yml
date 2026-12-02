@@ -9,6 +9,7 @@ on:
     paths:
       - "update_readme.py"
       - "build_seo.py"
+      - "indexnow_submit.py"
       - ".github/workflows/update-notion.yml"
   schedule:
     # 매일 한국 시간 19:07: 오늘(TODAY) 날짜 속성의 문서 본문을 동기화합니다.
@@ -104,6 +105,8 @@ jobs:
         run: |
           set -euo pipefail
 
+          INDEXNOW_SEED="false"
+
           if [[ "$EVENT_NAME" == "schedule" ]]; then
             # GitHub Actions가 Workflow의 cron을 수정한 직후에도
             # github.event.schedule에 이전 cron 문자열을 전달하는 사례가 보고되어 있습니다.
@@ -146,7 +149,11 @@ jobs:
             # Changes to the exporter or SEO builder require a complete rebuild
             # so every existing published article adopts the current metadata rules.
             FETCH_MODE="ALL"
+            # A code push rebuilds canonical URLs and metadata. Seed the current
+            # sitemap once so IndexNow receives the new canonical URL set.
+            INDEXNOW_SEED="true"
             echo ">> 코드 변경 감지: 전체 Notion 아카이브를 재생성합니다."
+            echo ">> 코드 변경 배포이므로 현재 sitemap 전체 URL을 IndexNow에 제출합니다."
           else
             case "${INPUT_FETCH_MODE,,}" in
               today) FETCH_MODE="TODAY" ;;
@@ -163,6 +170,7 @@ jobs:
 
           echo "FETCH_MODE=$FETCH_MODE" >> "$GITHUB_ENV"
           echo "fetch_mode=$FETCH_MODE" >> "$GITHUB_OUTPUT"
+          echo "indexnow_seed=$INDEXNOW_SEED" >> "$GITHUB_OUTPUT"
           echo ">> 선택된 조회 범위: $FETCH_MODE (KST)"
 
       - name: Run Notion exporter
@@ -706,14 +714,13 @@ jobs:
           git -C pages-site push origin HEAD:main
           echo "deployed=true" >> "$GITHUB_OUTPUT"
 
-      # 7) Only notify IndexNow after a successful Pages push.
-      # The script derives canonical URLs from the deployed commit; no full-site
-      # resubmission occurs on runs that do not change publishable page URLs.
+      # 7) Notify IndexNow after a successful deployment. Code-driven ALL rebuilds
+      # seed the current sitemap because canonical URL generation rules may have changed.
       - name: Notify IndexNow about changed canonical URLs
-        if: success() && (steps.deploy-pages.outputs.deployed == 'true' || inputs.indexnow_seed)
+        if: success() && (steps.deploy-pages.outputs.deployed == 'true' || inputs.indexnow_seed || steps.fetch-mode.outputs.indexnow_seed == 'true')
         shell: bash
         env:
-          INDEXNOW_SEED: ${{ inputs.indexnow_seed }}
+          INDEXNOW_SEED: ${{ inputs.indexnow_seed || steps.fetch-mode.outputs.indexnow_seed == 'true' }}
         run: python indexnow_submit.py
 
       - name: Summary
