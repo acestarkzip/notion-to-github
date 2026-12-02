@@ -925,6 +925,8 @@ def archive_category(post):
         return "MACHINE LEARNING"
     if "github" in title or "git" in title:
         return "DEVELOPMENT"
+    if "linux" in title or "server" in title or "infra" in title or "ubuntu" in title:
+        return "INFRASTRUCTURE"
     return "TECHNICAL NOTE"
 
 
