@@ -1950,6 +1950,137 @@ def defer_static_article_main_script(page_html: str) -> str:
     return re.sub(r"</body>", lambda match: loader + match.group(0), page_html, count=1, flags=re.IGNORECASE)
 
 
+def defer_web_font_stylesheets(page_html: str) -> str:
+    """Load optional web-font stylesheets only after the page's first paint.
+
+    Keep the no-JavaScript font fallback intact. This mirrors the homepage's
+    proven post-paint scheduling without changing local critical CSS or markup.
+    """
+    marker = "<!-- SSS_ROBOTICS_DEFER_WEB_FONTS -->"
+    if marker in page_html:
+        return page_html
+
+    font_stylesheets = {
+        "https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&display=swap",
+        "https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css",
+    }
+    font_preconnect_hosts = {
+        "https://fonts.googleapis.com",
+        "https://fonts.gstatic.com",
+        "https://cdn.jsdelivr.net",
+    }
+
+    def attribute(tag: str, name: str) -> str:
+        match = re.search(
+            rf"""\b{re.escape(name)}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
+            tag,
+            flags=re.I,
+        )
+        if not match:
+            return ""
+        return next((value for value in match.groups() if value is not None), "")
+
+    removed_font_preloads = 0
+
+    def remove_font_preload(match):
+        nonlocal removed_font_preloads
+        tag = match.group(0)
+        rel = attribute(tag, "rel").lower()
+        as_value = attribute(tag, "as").lower()
+        href = attribute(tag, "href")
+        if rel == "preload" and as_value == "style" and href in font_stylesheets:
+            removed_font_preloads += 1
+            return ""
+        return tag
+
+    page_html = re.sub(r"<link\b[^>]*>", remove_font_preload, page_html, flags=re.I)
+    if removed_font_preloads == 0:
+        return page_html
+
+    def remove_font_preconnect(match):
+        tag = match.group(0)
+        return (
+            ""
+            if attribute(tag, "rel").lower() == "preconnect"
+            and attribute(tag, "href") in font_preconnect_hosts
+            else tag
+        )
+
+    page_html = re.sub(r"<link\b[^>]*>", remove_font_preconnect, page_html, flags=re.I)
+
+    loader = """<!-- SSS_ROBOTICS_DEFER_WEB_FONTS -->
+<script>
+(() => {
+  "use strict";
+
+  const scheduleAfterPaint = (callback) => {
+    const raf = window.requestAnimationFrame
+      ? window.requestAnimationFrame.bind(window)
+      : (fn) => window.setTimeout(fn, 16);
+    raf(() => raf(callback));
+  };
+
+  const scheduleIdle = (callback, timeout) => {
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(callback, { timeout });
+    } else {
+      callback();
+    }
+  };
+
+  const addStylesheet = (href) => {
+    const link = document.createElement("link");
+    link.rel = "preload";
+    link.as = "style";
+    link.href = href;
+    link.addEventListener("load", () => {
+      link.rel = "stylesheet";
+      link.removeAttribute("as");
+    }, { once: true });
+    document.head.appendChild(link);
+  };
+
+  scheduleAfterPaint(() => {
+    window.setTimeout(() => {
+      scheduleIdle(() => {
+        addStylesheet("https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&display=swap");
+        addStylesheet("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css");
+      }, 1400);
+    }, 900);
+  });
+})();
+</script>
+"""
+    if not re.search(r"</body\s*>", page_html, flags=re.I):
+        raise RuntimeError("Page has no closing body tag for deferred web-font loader")
+    return re.sub(
+        r"</body\s*>",
+        lambda match: loader + match.group(0),
+        page_html,
+        count=1,
+        flags=re.I,
+    )
+
+
+def defer_web_fonts_on_static_site_pages(site_root):
+    """Apply post-paint web-font loading to the Korean archive and English static pages."""
+    public_paths = ["/blog.html", *ENGLISH_STATIC_PATHS]
+    optimized = 0
+    for public_path in public_paths:
+        page_path = resolve_site_page_file(site_root, public_path)
+        if not page_path.is_file():
+            print(f"[WARN] static page missing; web-font deferral skipped: {page_path}")
+            continue
+        original = page_path.read_text(encoding="utf-8")
+        updated = defer_web_font_stylesheets(original)
+        if updated != original:
+            page_path.write_text(updated, encoding="utf-8", newline="\n")
+            optimized += 1
+            print(f"[PERF] deferred web-font loading: {public_path}")
+    return optimized
+
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--site-dir", default="pages-site")
@@ -2157,6 +2288,7 @@ def main():
         page = page.replace('<script src="/js/post.js" defer></script>', "")
         page = strip_static_article_markdown_runtime(page)
         page = defer_static_article_main_script(page)
+        page = defer_web_font_stylesheets(page)
 
         out = root / "posts" / slug / "index.html"
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -2270,6 +2402,12 @@ def main():
         "en",
         english_archive_entries,
     )
+
+    # The homepage already defers optional fonts. Apply the same behavior to
+    # archive and English static pages so web-font requests cannot compete with
+    # the initial text/image paint on those routes.
+    deferred_font_pages = defer_web_fonts_on_static_site_pages(root)
+    print(f"[PERF] deferred web-font loading on {deferred_font_pages} static site pages")
 
     # Build an authoritative lastmod map from Notion's post date. Avoid fake
     # modification timestamps: use the real date field only when it is valid.

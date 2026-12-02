@@ -11,6 +11,7 @@ from build_seo import (
     rewrite_local_links,
     strip_static_article_markdown_runtime,
     defer_static_article_main_script,
+    defer_web_font_stylesheets,
     update_archive_static_post_count_html,
 )
 
@@ -33,6 +34,34 @@ class ResponsiveArticleImageTests(unittest.TestCase):
         self.assertIn('script.src = "/js/main.js"', optimized)
         self.assertIn("requestAnimationFrame", optimized)
         self.assertIn("<h1>Static article</h1>", optimized)
+
+
+    def test_web_fonts_are_loaded_after_first_paint_and_noscript_fallback_is_kept(self):
+        source = """<!doctype html>
+<html><head>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&display=swap" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&display=swap"></noscript>
+<link rel="preload" as="style" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" onload="this.onload=null;this.rel='stylesheet'">
+<noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css"></noscript>
+<link rel="stylesheet" href="/css/style.css">
+</head><body><h1>Static content</h1></body></html>"""
+
+        optimized = defer_web_font_stylesheets(source)
+        head = optimized.split("</head>", 1)[0]
+
+        self.assertNotIn('rel="preconnect"', head)
+        self.assertNotIn('rel="preload" as="style" href="https://fonts.googleapis.com', head)
+        self.assertNotIn('rel="preload" as="style" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard', head)
+        self.assertIn('<noscript><link rel="stylesheet" href="https://fonts.googleapis.com', optimized)
+        self.assertIn('<noscript><link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard', optimized)
+        self.assertIn('<link rel="stylesheet" href="/css/style.css">', optimized)
+        self.assertIn("scheduleAfterPaint", optimized)
+        self.assertIn("scheduleIdle", optimized)
+        self.assertEqual(optimized.count("SSS_ROBOTICS_DEFER_WEB_FONTS"), 1)
+        self.assertEqual(defer_web_font_stylesheets(optimized), optimized)
 
     def test_static_article_pages_drop_unused_markdown_libraries(self):
         source = """<html><head>
