@@ -91,6 +91,35 @@ class TestReadableArticleSlugMigration(unittest.TestCase):
         self.assertIn('rel="canonical" href="https://www.sssrobotics.com/posts/isaac-sim-03-camera-sensor-ros2/"', redirect_html)
         self.assertNotIn('"@type":"BlogPosting"', redirect_html)
 
+    def test_directory_style_english_url_resolves_to_index_html(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            expected = (
+                Path(temp_dir)
+                / "en"
+                / "articles"
+                / "isaac-sim-03-sensors-ros2"
+                / "index.html"
+            )
+            expected.parent.mkdir(parents=True)
+            expected.write_text("<html></html>", encoding="utf-8")
+
+            resolved = build_seo.resolve_site_page_file(
+                temp_dir, "/en/articles/isaac-sim-03-sensors-ros2/"
+            )
+
+            self.assertEqual(resolved, expected)
+            self.assertTrue(resolved.is_file())
+
+    def test_explicit_file_path_remains_unchanged(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            expected = Path(temp_dir) / "sitemap.xml"
+            expected.write_text("<urlset></urlset>", encoding="utf-8")
+
+            resolved = build_seo.resolve_site_page_file(temp_dir, "/sitemap.xml")
+
+            self.assertEqual(resolved, expected)
+            self.assertTrue(resolved.is_file())
+
     def test_article_jsonld_validation_requires_complete_blogposting(self):
         canonical = "https://www.sssrobotics.com/posts/isaac-sim-03-camera-lidar-ros2/"
         article = {
