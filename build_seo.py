@@ -1008,7 +1008,7 @@ def render_static_archive_html(posts, total_count=None):
 def update_archive_static_post_count_html(page_html: str, total_count: int) -> str:
     """Write the archive item count into crawlable HTML before JavaScript runs."""
     pattern = re.compile(
-        r'(<strong\\s+id=["\\']post-count["\\']\\s*>).*?(</strong>)',
+        r'(<strong\s+id=["\']post-count["\']\s*>).*?(</strong>)',
         flags=re.IGNORECASE | re.DOTALL,
     )
     updated, replaced = pattern.subn(
