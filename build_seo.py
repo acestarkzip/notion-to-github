@@ -1972,7 +1972,7 @@ def defer_web_font_stylesheets(page_html: str) -> str:
 
     def attribute(tag: str, name: str) -> str:
         match = re.search(
-            rf"\\b{re.escape(name)}\\s*=\\s*(?:\\\"([^\\\"]*)\\\"|'([^']*)'|([^\\s>]+))",
+            rf"""\b{re.escape(name)}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""",
             tag,
             flags=re.I,
         )
@@ -1993,7 +1993,7 @@ def defer_web_font_stylesheets(page_html: str) -> str:
             return ""
         return tag
 
-    page_html = re.sub(r"<link\\b[^>]*>", remove_font_preload, page_html, flags=re.I)
+    page_html = re.sub(r"<link\b[^>]*>", remove_font_preload, page_html, flags=re.I)
     if removed_font_preloads == 0:
         return page_html
 
@@ -2006,7 +2006,7 @@ def defer_web_font_stylesheets(page_html: str) -> str:
             else tag
         )
 
-    page_html = re.sub(r"<link\\b[^>]*>", remove_font_preconnect, page_html, flags=re.I)
+    page_html = re.sub(r"<link\b[^>]*>", remove_font_preconnect, page_html, flags=re.I)
 
     loader = """<!-- SSS_ROBOTICS_DEFER_WEB_FONTS -->
 <script>
@@ -2051,10 +2051,10 @@ def defer_web_font_stylesheets(page_html: str) -> str:
 })();
 </script>
 """
-    if not re.search(r"</body\\s*>", page_html, flags=re.I):
+    if not re.search(r"</body\s*>", page_html, flags=re.I):
         raise RuntimeError("Page has no closing body tag for deferred web-font loader")
     return re.sub(
-        r"</body\\s*>",
+        r"</body\s*>",
         lambda match: loader + match.group(0),
         page_html,
         count=1,
@@ -2074,7 +2074,7 @@ def defer_web_fonts_on_static_site_pages(site_root):
         original = page_path.read_text(encoding="utf-8")
         updated = defer_web_font_stylesheets(original)
         if updated != original:
-            page_path.write_text(updated, encoding="utf-8", newline="\\n")
+            page_path.write_text(updated, encoding="utf-8", newline="\n")
             optimized += 1
             print(f"[PERF] deferred web-font loading: {public_path}")
     return optimized
