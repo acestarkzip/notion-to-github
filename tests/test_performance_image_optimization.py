@@ -10,10 +10,30 @@ from build_seo import (
     normalize_site_favicon_links,
     rewrite_local_links,
     strip_static_article_markdown_runtime,
+    defer_static_article_main_script,
+    update_archive_static_post_count_html,
 )
 
 
 class ResponsiveArticleImageTests(unittest.TestCase):
+    def test_archive_post_count_is_written_to_static_html(self):
+        source = '<strong id="post-count">—</strong>'
+        updated = update_archive_static_post_count_html(source, 46)
+        self.assertEqual(updated, '<strong id="post-count">46</strong>')
+
+    def test_generated_static_article_defers_shared_main_script(self):
+        source = """<html><body>
+<script src="/js/main.js" defer></script>
+<h1>Static article</h1>
+</body></html>"""
+
+        optimized = defer_static_article_main_script(source)
+
+        self.assertNotIn('<script src="/js/main.js" defer></script>', optimized)
+        self.assertIn('script.src = "/js/main.js"', optimized)
+        self.assertIn("requestAnimationFrame", optimized)
+        self.assertIn("<h1>Static article</h1>", optimized)
+
     def test_static_article_pages_drop_unused_markdown_libraries(self):
         source = """<html><head>
 <script src="https://cdn.jsdelivr.net/npm/marked@18.4.0/lib/marked.umd.js" defer></script>
@@ -64,6 +84,7 @@ class ResponsiveArticleImageTests(unittest.TestCase):
             self.assertIn("srcset", optimized)
             self.assertIn("sizes", optimized)
             self.assertIn("480w", optimized["srcset"])
+            self.assertIn("768w", optimized["srcset"])
             self.assertIn("960w", optimized["srcset"])
             self.assertIn("1440w", optimized["srcset"])
 
