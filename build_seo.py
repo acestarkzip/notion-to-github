@@ -1893,6 +1893,21 @@ def rewrite_local_links(
     return "".join(parser.out)
 
 
+def strip_static_article_markdown_runtime(page_html: str) -> str:
+    """Remove Markdown libraries from pre-rendered article pages.
+
+    Generated SEO pages already contain sanitized static article HTML and do
+    not load post.js. Keep these dependencies in post.html for its legacy
+    query-string fallback, but do not request them on generated static pages.
+    """
+    unused_scripts = (
+        "https://cdn.jsdelivr.net/npm/marked@18.4.0/lib/marked.umd.js",
+        "https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js",
+    )
+    for source in unused_scripts:
+        page_html = page_html.replace(f'<script src="{source}" defer></script>', "")
+    return page_html
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--site-dir", default="pages-site")
@@ -2098,6 +2113,7 @@ def main():
         loading = '<div class="loading-state"><span class="loading-ring" aria-hidden="true"></span><span>Markdown을 불러오는 중입니다...</span></div>'
         page = page.replace(loading, body)
         page = page.replace('<script src="/js/post.js" defer></script>', "")
+        page = strip_static_article_markdown_runtime(page)
 
         out = root / "posts" / slug / "index.html"
         out.parent.mkdir(parents=True, exist_ok=True)

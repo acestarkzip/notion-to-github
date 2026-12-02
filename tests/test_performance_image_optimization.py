@@ -9,10 +9,24 @@ from build_seo import (
     optimize_site_brand_assets,
     normalize_site_favicon_links,
     rewrite_local_links,
+    strip_static_article_markdown_runtime,
 )
 
 
 class ResponsiveArticleImageTests(unittest.TestCase):
+    def test_static_article_pages_drop_unused_markdown_libraries(self):
+        source = """<html><head>
+<script src="https://cdn.jsdelivr.net/npm/marked@18.4.0/lib/marked.umd.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js" defer></script>
+<script src="/js/main.js" defer></script>
+</head></html>"""
+
+        optimized = strip_static_article_markdown_runtime(source)
+
+        self.assertNotIn("marked.umd.js", optimized)
+        self.assertNotIn("purify.min.js", optimized)
+        self.assertIn('src="/js/main.js"', optimized)
+
     def test_favicon_normalizer_accepts_optimized_icon_set(self):
         source = """<html><head>
 <link rel="icon" type="image/png" href="/favicon.png">
