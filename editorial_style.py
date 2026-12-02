@@ -55,7 +55,11 @@ def _is_decorative_symbol(character: str) -> bool:
 
 def _editorial_text(value: str) -> str:
     """Normalize visible prose without touching attributes or code samples."""
+    leading = value.lstrip(" \t\r\n")
+    started_with_emoji = bool(leading and _is_decorative_symbol(leading[0]))
     text = "".join(ch for ch in value if not _is_decorative_symbol(ch))
+    if started_with_emoji:
+        text = text.lstrip(" \t")
 
     replacements = (
         ("안녕하세요!", ""),
@@ -183,4 +187,12 @@ def apply_public_editorial_style(fragment: str) -> str:
     parser = _EditorialHTMLParser()
     parser.feed(body)
     parser.close()
-    return parser.get_html()
+    body = parser.get_html()
+    # Removing the greeting can leave an empty bold wrapper with only a line break.
+    body = re.sub(
+        r"""<(strong|b)\b[^>]*>(?:\s|<br\s*/?>|&nbsp;|&#160;)*</\1>""",
+        "",
+        body,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    return body
