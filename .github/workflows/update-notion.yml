@@ -9,6 +9,7 @@ on:
     paths:
       - "update_readme.py"
       - "build_seo.py"
+      - "requirements.txt"
       - "indexnow_submit.py"
       - ".github/workflows/update-notion.yml"
   schedule:
