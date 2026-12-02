@@ -20,6 +20,8 @@ import markdown
 import nh3
 from PIL import Image, ImageOps
 
+from editorial_style import apply_public_editorial_style, apply_public_post_overrides
+
 SITE_URL = "https://www.sssrobotics.com"
 BRAND = "S급 로봇 연구소"
 DEFAULT_DESCRIPTION = "NVIDIA Isaac Sim, OpenUSD, ROS 2 기반 로봇 시뮬레이션과 Physical AI 기술 문서 및 엔지니어링 사례를 소개합니다."
@@ -2099,6 +2101,9 @@ def main():
     template = template_path.read_text(encoding="utf-8")
     optimize_site_brand_assets(root)
     slug_by_id = load_or_create_article_slugs(root, index["posts"])
+    # Public copy overrides affect only generated display metadata. Stable SEO slugs
+    # are resolved first and remain unchanged; Notion source records are untouched.
+    index["posts"] = apply_public_post_overrides(index["posts"])
     # Expose the stable path in the public index so the browser-side archive
     # renderer uses exactly the same URL as the static HTML and RSS generator.
     index_path.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -2150,6 +2155,7 @@ def main():
         body = demote_markdown_headings(body)
         body, anchor_count, toc_link_count = attach_heading_anchor_ids(body)
         body = sanitize_article_html(body)
+        body = apply_public_editorial_style(body)
         body = rewrite_local_links(
             body,
             md_file,
