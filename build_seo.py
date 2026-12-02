@@ -427,19 +427,21 @@ def load_or_create_article_slugs(site_root, posts):
 
 
 def is_generated_legacy_article_page(old_text, old_id):
-    if GENERATED_MARKER in old_text or LEGACY_REDIRECT_MARKER in old_text:
+    if LEGACY_REDIRECT_MARKER in old_text:
         return True
-    if not re.fullmatch(r"[0-9a-f]{32}", str(old_id or "")):
-        return False
     expected_canonical = f"{SITE_URL}/posts/{old_id}/"
     canonical_match = re.search(
-        r"<link\s+rel=[\"']canonical[\"']\s+href=[\"']([^\"']+)[\"']",
+        r"<link\\s+rel=[\"']canonical[\"']\\s+href=[\"']([^\"']+)[\"']",
         old_text,
         flags=re.I,
     )
-    has_blogposting = re.search(r'"@type"\s*:\s*"BlogPosting"', old_text)
+    if GENERATED_MARKER in old_text:
+        return bool(canonical_match and canonical_match.group(1) == expected_canonical)
+    if not re.fullmatch(r"[0-9a-f]{32}", str(old_id or "")):
+        return False
+    has_blogposting = re.search(r'"@type"\\s*:\\s*"BlogPosting"', old_text)
     author_pattern = (
-        r"<meta\s+name=[\"']author[\"']\s+content=[\"']"
+        r"<meta\\s+name=[\"']author[\"']\\s+content=[\"']"
         + re.escape(BRAND)
         + r"[\"']"
     )
@@ -561,7 +563,11 @@ def update_english_article_hreflang(site_root, slug_by_id):
                 f"found {replacements}"
             )
         page_path.write_text(content, encoding="utf-8", newline="\n")
-        validate_blogposting_page(content, english_url=SITE_URL + english_path)
+        validate_blogposting_page(
+            content,
+            canonical=SITE_URL + english_path,
+            english_url=SITE_URL + english_path,
+        )
         changed += 1
     return changed
 
@@ -1584,7 +1590,11 @@ def main():
             "title": english_title,
             "url": SITE_URL + english_path,
         })
-        validate_blogposting_page(english_text, english_url=SITE_URL + english_path)
+        validate_blogposting_page(
+            english_text,
+            canonical=SITE_URL + english_path,
+            english_url=SITE_URL + english_path,
+        )
     update_archive_collection_jsonld(
         root,
         "en/articles/index.html",
