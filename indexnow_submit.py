@@ -126,13 +126,13 @@ def urls_for_changed_paths(repo: Path, paths: list[str]) -> list[str]:
             continue
 
         english_article_match = re.fullmatch(
-            r"en/articles/([a-z0-9][a-z0-9-]*)/index\\.html", path, re.IGNORECASE
+            r"en/articles/([a-z0-9][a-z0-9-]*)/index\.html", path, re.IGNORECASE
         )
         if english_article_match:
             urls.add(f"{SITE_URL}/en/articles/{english_article_match.group(1)}/")
             continue
 
-        post_match = re.fullmatch(r"posts/([^/]+)/index\\.html", path, re.IGNORECASE)
+        post_match = re.fullmatch(r"posts/([^/]+)/index\.html", path, re.IGNORECASE)
         if post_match:
             segment = post_match.group(1).lower()
             if re.fullmatch(r"[0-9a-f]{32}", segment):
