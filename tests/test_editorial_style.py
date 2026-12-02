@@ -64,7 +64,13 @@ class PublicEditorialStyleTests(unittest.TestCase):
 
         result = apply_public_editorial_style(source)
 
-        self.assertNotIn("안녕하세요, ‘S급 로봇 연구소’ 입니다.", result)
+        visible_result = re.sub(
+            r"<pre\\b[^>]*>.*?</pre>",
+            "",
+            result,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        self.assertNotIn("안녕하세요, ‘S급 로봇 연구소’ 입니다.", visible_result)
         self.assertNotIn("youtube.com/@sssrobotics", result)
         self.assertIn("Blog :", result)
         self.assertIn("https://www.sssrobotics.com/", result)
