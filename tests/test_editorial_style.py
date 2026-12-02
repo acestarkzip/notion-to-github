@@ -56,7 +56,8 @@ class PublicEditorialStyleTests(unittest.TestCase):
 <a href="https://www.youtube.com/@sssrobotics"><u>https://www.youtube.com/@sssrobotics</u></a></p>
 <strong>안녕하세요, ‘S급 로봇 연구소’ 입니다.<br>오늘의 기술 주제는 OpenUSD입니다.</strong>
 <ul>
-<li>Youtube : <a href="https://www.youtube.com/@sssrobotics">https://www.youtube.com/@sssrobotics</a></li>
+<li><strong>Youtube : </strong><br>
+<a href="https://www.youtube.com/@sssrobotics">https://www.youtube.com/@sssrobotics</a></li>
 <li>Blog : <a href="https://www.sssrobotics.com/">https://www.sssrobotics.com</a></li>
 </ul>
 <p>참고 영상: <a href="https://www.youtube.com/watch?v=Cbx4EkjPe2A">OpenUSD 교육 영상</a></p>
