@@ -1,7 +1,11 @@
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+from PIL import Image
 
 import build_seo
 
@@ -145,6 +149,110 @@ class TestReadableArticleSlugMigration(unittest.TestCase):
         validated = build_seo.validate_blogposting_page(page, canonical=canonical)
 
         self.assertEqual(validated["headline"], article["headline"])
+
+
+
+
+class TestOptimizedImagesAndHomepageStaticPosts(unittest.TestCase):
+    def test_article_images_use_same_origin_webp_dimensions_and_descriptive_alt(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            markdown_path = root / "TIL" / "2026" / "11" / "sample-post.md"
+            asset_dir = root / "TIL" / "2026" / "11" / "sample-post_assets"
+            asset_dir.mkdir(parents=True)
+            markdown_path.write_text("# Test article title\n", encoding="utf-8")
+
+            first_image = asset_dir / "01_sensor-mount.png"
+            second_image = asset_dir / "02_front-sensor.png"
+            Image.new("RGB", (640, 480), (220, 40, 30)).save(first_image, format="PNG")
+            Image.new("RGB", (800, 600), (30, 80, 220)).save(second_image, format="PNG")
+            first_source_bytes = first_image.read_bytes()
+
+            first_relative = "TIL/2026/11/sample-post_assets/01_sensor-mount.png"
+            second_relative = "TIL/2026/11/sample-post_assets/02_front-sensor.png"
+            fragment = (
+                f'<p><a href="{build_seo.RAW_ASSET_BASE}/{first_relative}">'
+                '<img src="./sample-post_assets/01_sensor-mount.png" alt="Test article title">'
+                "</a></p>"
+                "<h2>Robot sensors</h2>"
+                f'<p><a href="{build_seo.RAW_ASSET_BASE}/{second_relative}">'
+                '<img src="./sample-post_assets/02_front-sensor.png" alt="Test article title">'
+                "</a></p>"
+            )
+
+            rewritten = build_seo.rewrite_local_links(
+                fragment,
+                markdown_path,
+                root,
+                post_slug="test-article",
+                article_title="Test article title",
+            )
+
+            image_tags = re.findall(r"<img\b[^>]*>", rewritten)
+            self.assertEqual(len(image_tags), 2)
+            self.assertNotIn("raw.githubusercontent.com", rewritten)
+            self.assertIn("width=\"640\"", image_tags[0])
+            self.assertIn("height=\"480\"", image_tags[0])
+            self.assertIn("loading=\"eager\"", image_tags[0])
+            self.assertIn("fetchpriority=\"high\"", image_tags[0])
+            self.assertIn("decoding=\"async\"", image_tags[0])
+            self.assertIn("alt=\"로봇 센서 마운트 구성 화면\"", image_tags[0])
+            self.assertIn("loading=\"lazy\"", image_tags[1])
+            self.assertNotIn("fetchpriority=", image_tags[1])
+            self.assertIn("alt=\"Robot sensors\"", image_tags[1])
+            self.assertIn("images/articles/test-article/", image_tags[0])
+            self.assertIn(".webp", image_tags[0])
+
+            first_src = re.search(r'\bsrc="([^"]+)"', image_tags[0]).group(1)
+            output_relative = Path(unquote(urlsplit(first_src).path.lstrip("/")))
+            output_file = root / output_relative
+            self.assertTrue(output_file.is_file())
+            self.assertEqual(output_file.suffix, ".webp")
+            self.assertEqual(first_image.read_bytes(), first_source_bytes)
+            with Image.open(output_file) as optimized:
+                self.assertEqual(optimized.size, (640, 480))
+
+            first_anchor = re.search(r"<a\b[^>]*>", rewritten).group(0)
+            self.assertIn(first_src, first_anchor)
+
+    def test_homepage_gets_five_latest_static_links_and_total_count(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            home = root / "index.html"
+            home.write_text(
+                '<html><body><strong id="post-count">—</strong>'
+                '<div class="post-list" id="post-list" aria-busy="true">'
+                + build_seo.HOME_LATEST_START_MARKER
+                + '<div class="loading-state">Loading</div>'
+                + build_seo.HOME_LATEST_END_MARKER
+                + "</div></body></html>",
+                encoding="utf-8",
+            )
+            posts = [
+                {
+                    "title": f"Isaac Sim #{index:02d} | Robot Engineering",
+                    "date": f"2026-11-{index:02d}",
+                    "memo": f"Technical record {index}",
+                    "notion_page_id": f"{index:032x}",
+                    "seo_slug": f"isaac-sim-{index:02d}-robot-engineering",
+                    "tags": [],
+                }
+                for index in range(1, 8)
+            ]
+
+            build_seo.update_home_latest_posts_html(root, posts)
+            output = home.read_text(encoding="utf-8")
+
+        self.assertIn('<strong id="post-count">7</strong>', output)
+        self.assertIn('id="post-list" aria-busy="false"', output)
+        self.assertEqual(output.count('class="post-item"'), 5)
+        self.assertIn('href="/posts/isaac-sim-07-robot-engineering/"', output)
+        self.assertIn('href="/posts/isaac-sim-03-robot-engineering/"', output)
+        self.assertNotIn('href="/posts/isaac-sim-02-robot-engineering/"', output)
+        self.assertLess(
+            output.index('href="/posts/isaac-sim-07-robot-engineering/"'),
+            output.index('href="/posts/isaac-sim-06-robot-engineering/"'),
+        )
 
 
 if __name__ == "__main__":
