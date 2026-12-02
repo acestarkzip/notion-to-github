@@ -1190,6 +1190,7 @@ def optimize_article_image(site_root, relative_path, post_slug, image_index, art
                 "width": width,
                 "height": height,
                 "alt": _article_image_alt("", source, article_title),
+                "source_path": relative.as_posix(),
             }
         except (OSError, ValueError):
             existing.unlink(missing_ok=True)
@@ -1241,6 +1242,7 @@ def optimize_article_image(site_root, relative_path, post_slug, image_index, art
         "width": width,
         "height": height,
         "alt": _article_image_alt("", source, article_title),
+                "source_path": relative.as_posix(),
     }
 
 
@@ -1598,7 +1600,7 @@ def rewrite_local_links(
                     self.set_attr(new_attrs, "height", prepared_image["height"])
                     alt_value = _article_image_alt(
                         alt_value,
-                        Path(prepared_image["url"].split("/")[-1]),
+                        prepared_image.get("source_path", prepared_image["url"]),
                         article_title,
                         self.last_heading,
                     )
