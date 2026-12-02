@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import html
 import json
 import os
 import posixpath
+import shutil
 from datetime import date as date_cls, datetime, timezone
 from email.utils import format_datetime
 import xml.etree.ElementTree as ET
@@ -16,6 +18,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 import markdown
 import nh3
+from PIL import Image, ImageOps
 
 SITE_URL = "https://www.sssrobotics.com"
 BRAND = "S급 로봇 연구소"
@@ -41,12 +44,18 @@ KOREAN_RELEASE_DATE = "2026-12-01"
 ENGLISH_RELEASE_DATE = "2026-12-01"
 
 GENERATED_MARKER = "<!-- SSS_ROBOTICS_GENERATED_SEO_PAGE -->"
-# Notion exporter stores page media under TIL/..._assets. Using raw GitHub for
-# image bytes avoids GitHub Pages/Jekyll filtering directories beginning with '_'.
+# Notion exporter keeps source media under TIL/..._assets. The SEO builder creates
+# optimized, same-origin public derivatives under images/articles/{slug}/.
 RAW_ASSET_BASE = os.environ.get(
     "GITHUB_RAW_BASE_URL",
     "https://raw.githubusercontent.com/acestarkzip/acestarkzip.github.io/main",
 ).strip().rstrip("/")
+ARTICLE_IMAGE_DIR = "images/articles"
+ARTICLE_IMAGE_MAX_DIMENSION = 1920
+ARTICLE_IMAGE_WEBP_QUALITY = 88
+HOME_LATEST_POSTS_LIMIT = 5
+HOME_LATEST_START_MARKER = "<!-- SSS_ROBOTICS_LATEST_POSTS_START -->"
+HOME_LATEST_END_MARKER = "<!-- SSS_ROBOTICS_LATEST_POSTS_END -->"
 
 
 def esc(value):
@@ -951,10 +960,10 @@ def archive_category(post):
     return "TECHNICAL NOTE"
 
 
-def render_static_archive_html(posts):
-    """Render real crawlable article anchors into blog.html at build time."""
+def render_static_archive_html(posts, total_count=None):
+    """Render real crawlable article anchors into an archive or homepage."""
     items = []
-    total = len(posts)
+    total = len(posts) if total_count is None else int(total_count)
     for index, post in enumerate(posts):
         page_id = article_slug(post)
         title = esc(post.get("title") or "Untitled")
@@ -1010,6 +1019,229 @@ def update_blog_archive_html(site_root, posts):
     updated = content[:start] + "\n        " + archive_html + "\n        " + content[end:]
     blog_path.write_text(updated, encoding="utf-8", newline="\n")
     print(f"[SEO] wrote {len(posts)} crawlable article links to blog.html")
+
+
+
+
+def render_static_home_posts_html(posts, total_count=None):
+    """Render a small, server-generated latest-post list for homepage crawlability."""
+    total = len(posts) if total_count is None else int(total_count)
+    rendered = render_static_archive_html(posts, total_count=total)
+    if rendered:
+        return (
+            '<div class="home-static-fallback">\n'
+            + rendered
+            + "\n</div>"
+        )
+    return (
+        '<div class="home-static-fallback">'
+        '<p class="empty-state">현재 공개된 기술 문서가 없습니다.</p>'
+        "</div>"
+    )
+
+
+def update_home_latest_posts_html(site_root, posts):
+    """Write the latest five dated articles into index.html before JavaScript runs."""
+    home_path = Path(site_root) / "index.html"
+    if not home_path.is_file():
+        raise RuntimeError("index.html is required for static homepage article links")
+
+    content = home_path.read_text(encoding="utf-8")
+    if content.count(HOME_LATEST_START_MARKER) != 1 or content.count(HOME_LATEST_END_MARKER) != 1:
+        raise RuntimeError(
+            "index.html must contain exactly one SSS_ROBOTICS_LATEST_POSTS_START/END marker pair"
+        )
+    start = content.index(HOME_LATEST_START_MARKER) + len(HOME_LATEST_START_MARKER)
+    end = content.index(HOME_LATEST_END_MARKER)
+    if end < start:
+        raise RuntimeError("Homepage latest-post markers are reversed")
+
+    ordered = sorted(
+        posts,
+        key=lambda post: (
+            str(post.get("date") or "")[:10],
+            str(post.get("title") or ""),
+        ),
+        reverse=True,
+    )
+    latest = ordered[:HOME_LATEST_POSTS_LIMIT]
+    fallback_html = render_static_home_posts_html(latest, total_count=len(ordered))
+    updated = (
+        content[:start]
+        + "\n        "
+        + fallback_html
+        + "\n        "
+        + content[end:]
+    )
+
+    count_pattern = re.compile(
+        r'(<strong\b[^>]*\bid=["\']post-count["\'][^>]*>).*?(</strong>)',
+        re.I | re.S,
+    )
+    updated, count_replaced = count_pattern.subn(
+        lambda match: match.group(1) + esc(len(ordered)) + match.group(2),
+        updated,
+        count=1,
+    )
+    if count_replaced != 1:
+        raise RuntimeError("index.html must contain exactly one #post-count element")
+
+    list_pattern = re.compile(
+        r'(<div\b(?=[^>]*\bid=["\']post-list["\'])[^>]*\baria-busy=)["\'](?:true|false)["\']',
+        re.I,
+    )
+    updated, busy_replaced = list_pattern.subn(r'\1"false"', updated, count=1)
+    if busy_replaced != 1:
+        raise RuntimeError("index.html must contain a #post-list element with aria-busy")
+
+    home_path.write_text(updated, encoding="utf-8", newline="\n")
+    print(
+        f"[SEO] wrote {len(latest)} static latest-post links to index.html "
+        f"(published total={len(ordered)})"
+    )
+
+
+def _file_sha256(path):
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _article_image_alt(current_alt, source_path, article_title="", nearby_heading=""):
+    """Prefer meaningful source captions; replace repeated article-title alt text."""
+    current = re.sub(r"\s+", " ", str(current_alt or "")).strip()
+    title = re.sub(r"\s+", " ", str(article_title or "")).strip()
+    normalized_current = re.sub(r"[\W_]+", "", current.casefold())
+    normalized_title = re.sub(r"[\W_]+", "", title.casefold())
+
+    if current and normalized_current not in {"image", "photo", "picture"} and normalized_current != normalized_title:
+        cleaned = re.sub(r"^[^\w가-힣]+", "", current).strip()
+        if cleaned:
+            return cleaned[:160]
+
+    heading = re.sub(r"\s+", " ", str(nearby_heading or "")).strip()
+    if heading and re.sub(r"[\W_]+", "", heading.casefold()) != normalized_title:
+        heading = re.sub(r"^[^\w가-힣]+", "", heading).strip()
+        if heading:
+            return heading[:160]
+
+    filename = Path(source_path).stem
+    filename = re.sub(r"^\d+[_\-\s.]+", "", filename)
+    lowered = filename.casefold()
+    if "rviz" in lowered:
+        return "RViz2 센서 데이터 시각화 화면"
+    if "front-sensor" in lowered or "front_sensor" in lowered or "전방-센서" in lowered:
+        return "로봇 전방 센서 배치 구성 화면"
+    if "sensor-mount" in lowered or "sensor_mount" in lowered:
+        return "로봇 센서 마운트 구성 화면"
+    if ("camera" in lowered or "카메라" in lowered) and ("lidar" in lowered or "라이다" in lowered):
+        return "Isaac Sim 카메라 및 LiDAR 센서 구성 화면"
+    if "lidar" in lowered or "라이다" in lowered:
+        return "Isaac Sim LiDAR 센서 측정 및 시각화 화면"
+    if "camera" in lowered or "카메라" in lowered:
+        return "Isaac Sim RGB 카메라 설정 화면"
+    if "omnigraph" in lowered or "omni-graph" in lowered:
+        return "Isaac Sim OmniGraph 노드 구성 화면"
+
+    readable = re.sub(r"[_\-]+", " ", filename)
+    readable = re.sub(r"\s+", " ", readable).strip(" .-_")
+    return (readable or "로봇 시뮬레이션 기술 이미지")[:160]
+
+
+def optimize_article_image(site_root, relative_path, post_slug, image_index, article_title=""):
+    """Create a compressed same-origin WebP derivative while preserving the TIL source."""
+    root = Path(site_root).resolve()
+    relative = Path(str(relative_path).replace("\\", "/"))
+    if (
+        relative.is_absolute()
+        or ".." in relative.parts
+        or not relative.as_posix().startswith("TIL/")
+    ):
+        return None
+
+    source = (root / relative).resolve()
+    try:
+        source.relative_to(root)
+    except ValueError:
+        return None
+    if not source.is_file():
+        return None
+
+    allowed = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff"}
+    if source.suffix.lower() not in allowed:
+        return None
+
+    digest = _file_sha256(source)[:12]
+    output_dir = root / ARTICLE_IMAGE_DIR / post_slug
+    output_dir.mkdir(parents=True, exist_ok=True)
+    prefix = f"image-{int(image_index):02d}-{digest}"
+
+    # A previously generated derivative with the same source hash is immutable
+    # and can be reused on every daily Notion sync.
+    existing = next(iter(sorted(output_dir.glob(prefix + ".*"))), None)
+    if existing and existing.is_file():
+        try:
+            with Image.open(existing) as cached_image:
+                width, height = cached_image.size
+            return {
+                "url": SITE_URL + "/" + quote(existing.relative_to(root).as_posix(), safe="/-._~"),
+                "width": width,
+                "height": height,
+                "alt": _article_image_alt("", source, article_title),
+            }
+        except (OSError, ValueError):
+            existing.unlink(missing_ok=True)
+
+    try:
+        with Image.open(source) as original:
+            is_animated = bool(getattr(original, "is_animated", False))
+            oriented = ImageOps.exif_transpose(original)
+            oriented.load()
+            oriented.thumbnail(
+                (ARTICLE_IMAGE_MAX_DIMENSION, ARTICLE_IMAGE_MAX_DIMENSION),
+                Image.Resampling.LANCZOS,
+            )
+            width, height = oriented.size
+
+            if is_animated:
+                output = output_dir / (prefix + source.suffix.lower())
+                shutil.copy2(source, output)
+            else:
+                webp_output = output_dir / (prefix + ".webp")
+                if not webp_output.exists():
+                    has_alpha = (
+                        "A" in oriented.getbands()
+                        or "transparency" in getattr(oriented, "info", {})
+                    )
+                    prepared = oriented.convert("RGBA" if has_alpha else "RGB")
+                    prepared.save(
+                        webp_output,
+                        format="WEBP",
+                        quality=ARTICLE_IMAGE_WEBP_QUALITY,
+                        method=6,
+                    )
+                if webp_output.stat().st_size < source.stat().st_size:
+                    output = webp_output
+                else:
+                    webp_output.unlink(missing_ok=True)
+                    output = output_dir / (prefix + source.suffix.lower())
+                    if not output.exists():
+                        shutil.copy2(source, output)
+
+        with Image.open(output) as final_image:
+            width, height = final_image.size
+    except (OSError, ValueError, Image.DecompressionBombError) as error:
+        print(f"[WARN] image optimization skipped for {relative.as_posix()}: {error}")
+        return None
+
+    return {
+        "url": SITE_URL + "/" + quote(output.relative_to(root).as_posix(), safe="/-._~"),
+        "width": width,
+        "height": height,
+        "alt": _article_image_alt("", source, article_title),
+    }
 
 
 def protect_standalone_hashtag_rows(markdown_text):
@@ -1222,13 +1454,15 @@ def build_blogposting_jsonld(post, title, description, canonical, article_image,
     return '<script type="application/ld+json">' + encoded + "</script>"
 
 
-def rewrite_local_links(fragment, md_path, site_root, post_id_by_path=None):
-    """Resolve relative links from the Markdown file's *repository path*.
-
-    Important: md_path is an absolute runner filesystem path. It must first be
-    made relative to site_root; publishing that absolute path into an HTML src
-    attribute creates broken URLs such as /home/runner/work/... .
-    """
+def rewrite_local_links(
+    fragment,
+    md_path,
+    site_root,
+    post_id_by_path=None,
+    post_slug=None,
+    article_title="",
+):
+    """Resolve local links and publish optimized article images on the site origin."""
     from html.parser import HTMLParser
 
     root = Path(site_root).resolve()
@@ -1238,45 +1472,152 @@ def rewrite_local_links(fragment, md_path, site_root, post_id_by_path=None):
     except ValueError as exc:
         raise ValueError(f"Markdown file is outside the Pages repository: {source}") from exc
 
+    slug = str(post_slug or "technical-note")
+    raw_base = urlsplit(RAW_ASSET_BASE)
+    raw_base_path = raw_base.path.rstrip("/") + "/"
+
     class Rewriter(HTMLParser):
         def __init__(self):
             super().__init__(convert_charrefs=False)
             self.out = []
+            self.asset_cache = {}
+            self.asset_index = 0
+            self.image_count = 0
+            self.last_heading = ""
+            self.heading_capture = False
+            self.heading_parts = []
+
+        def optimized_asset(self, repo_relative_path):
+            relative = posixpath.normpath(str(repo_relative_path).replace("\\", "/"))
+            if not relative.startswith("TIL/") or relative == "TIL":
+                return None
+            if relative not in self.asset_cache:
+                self.asset_index += 1
+                self.asset_cache[relative] = optimize_article_image(
+                    root,
+                    relative,
+                    slug,
+                    self.asset_index,
+                    article_title=article_title,
+                )
+            return self.asset_cache[relative]
+
+        def raw_asset_path(self, value):
+            parsed = urlsplit(value)
+            if parsed.netloc.lower() != raw_base.netloc.lower():
+                return None
+            if not parsed.path.startswith(raw_base_path):
+                return None
+            relative = unquote(parsed.path[len(raw_base_path):])
+            return relative if relative.startswith("TIL/") else None
+
+        @staticmethod
+        def set_attr(attrs, key, value):
+            for index, (existing_key, _existing_value) in enumerate(attrs):
+                if existing_key.lower() == key.lower():
+                    attrs[index] = (existing_key, str(value))
+                    return
+            attrs.append((key, str(value)))
 
         def handle_starttag(self, tag, attrs):
+            tag_lower = tag.lower()
+            attrs = list(attrs)
+            if tag_lower in {"h2", "h3", "h4", "h5", "h6"}:
+                self.heading_capture = True
+                self.heading_parts = []
+
+            is_image = tag_lower == "img"
+            if is_image:
+                self.image_count += 1
+
+            prepared_image = None
             new_attrs = []
             for key, value in attrs:
-                if value and key in ("src", "href") and not re.match(
-                    r"^(?:[a-z][a-z0-9+.-]*:|//|#|/)", value, re.I
-                ):
-                    parsed = urlsplit(value)
-                    relative_target = unquote(parsed.path)
-                    resolved = posixpath.normpath(
-                        posixpath.join(posixpath.dirname(md_relative), relative_target)
-                    )
-                    if resolved == ".." or resolved.startswith("../") or resolved.startswith("/"):
-                        # Do not turn paths escaping the published repository into URLs.
+                key_lower = key.lower()
+                if not value or key_lower not in {"src", "href"}:
+                    new_attrs.append((key, value))
+                    continue
+
+                # The Notion exporter wraps images in an anchor whose href is a
+                # raw GitHub URL. Rewrite that href to the same optimized asset.
+                if tag_lower == "a" and key_lower == "href":
+                    raw_relative = self.raw_asset_path(value)
+                    if raw_relative:
+                        prepared_image = self.optimized_asset(raw_relative)
+                        if prepared_image:
+                            value = prepared_image["url"]
                         new_attrs.append((key, value))
                         continue
 
-                    encoded = quote(resolved, safe="/-._~")
-                    suffix = (f"?{parsed.query}" if parsed.query else "") + (
-                        f"#{parsed.fragment}" if parsed.fragment else ""
-                    )
-                    target_page_id = None
-                    if tag.lower() == "a" and key.lower() == "href" and resolved.lower().endswith(".md"):
-                        target_page_id = (post_id_by_path or {}).get(resolved.lower())
+                # Resolve relative src/href values against the source Markdown file.
+                if re.match(r"^(?:[a-z][a-z0-9+.-]*:|//|#|/)", value, re.I):
+                    new_attrs.append((key, value))
+                    continue
 
-                    if target_page_id:
-                        value = f"/posts/{target_page_id}/"
-                    elif tag.lower() == "img" and key.lower() == "src" and resolved.startswith("TIL/"):
-                        # The exporter stores images in folders named *_assets.
-                        # Those paths can be omitted by Jekyll, so serve the image
-                        # directly from the repository's raw-content endpoint.
-                        value = f"{RAW_ASSET_BASE}/{encoded}{suffix}"
+                parsed = urlsplit(value)
+                relative_target = unquote(parsed.path)
+                resolved = posixpath.normpath(
+                    posixpath.join(posixpath.dirname(md_relative), relative_target)
+                )
+                if resolved == ".." or resolved.startswith("../") or resolved.startswith("/"):
+                    new_attrs.append((key, value))
+                    continue
+
+                encoded = quote(resolved, safe="/-._~")
+                suffix = (f"?{parsed.query}" if parsed.query else "") + (
+                    f"#{parsed.fragment}" if parsed.fragment else ""
+                )
+                target_page_slug = None
+                if tag_lower == "a" and key_lower == "href" and resolved.lower().endswith(".md"):
+                    target_page_slug = (post_id_by_path or {}).get(resolved.lower())
+
+                if target_page_slug:
+                    value = f"/posts/{target_page_slug}/"
+                elif tag_lower == "img" and key_lower == "src" and resolved.startswith("TIL/"):
+                    prepared_image = self.optimized_asset(resolved)
+                    if prepared_image:
+                        value = prepared_image["url"]
                     else:
-                        value = f"/{encoded}{suffix}"
+                        # Missing/unsupported source images remain reachable from
+                        # the raw GitHub endpoint rather than becoming broken links.
+                        value = f"{RAW_ASSET_BASE}/{encoded}{suffix}"
+                else:
+                    value = f"/{encoded}{suffix}"
                 new_attrs.append((key, value))
+
+            if is_image:
+                if prepared_image is None:
+                    src = next((v for k, v in new_attrs if k.lower() == "src"), "")
+                    raw_relative = self.raw_asset_path(src) if src else None
+                    if raw_relative:
+                        prepared_image = self.optimized_asset(raw_relative)
+
+                alt_value = next((v for k, v in new_attrs if k.lower() == "alt"), "")
+                if prepared_image:
+                    self.set_attr(new_attrs, "width", prepared_image["width"])
+                    self.set_attr(new_attrs, "height", prepared_image["height"])
+                    alt_value = _article_image_alt(
+                        alt_value,
+                        Path(prepared_image["url"].split("/")[-1]),
+                        article_title,
+                        self.last_heading,
+                    )
+                    self.set_attr(new_attrs, "alt", alt_value)
+                elif not alt_value:
+                    self.set_attr(new_attrs, "alt", self.last_heading or article_title or BRAND)
+
+                self.set_attr(new_attrs, "decoding", "async")
+                if self.image_count == 1:
+                    self.set_attr(new_attrs, "loading", "eager")
+                    self.set_attr(new_attrs, "fetchpriority", "high")
+                else:
+                    self.set_attr(new_attrs, "loading", "lazy")
+                    # Avoid preserving an old high-priority hint on below-the-fold images.
+                    new_attrs = [
+                        (key, value)
+                        for key, value in new_attrs
+                        if key.lower() != "fetchpriority"
+                    ]
 
             self.out.append(
                 "<" + tag + "".join(
@@ -1290,15 +1631,27 @@ def rewrite_local_links(fragment, md_path, site_root, post_id_by_path=None):
             self.out[-1] = self.out[-1][:-1] + " />"
 
         def handle_endtag(self, tag):
+            if tag.lower() in {"h2", "h3", "h4", "h5", "h6"} and self.heading_capture:
+                heading = re.sub(r"\s+", " ", "".join(self.heading_parts)).strip()
+                if heading:
+                    self.last_heading = heading
+                self.heading_capture = False
+                self.heading_parts = []
             self.out.append(f"</{tag}>")
 
         def handle_data(self, data):
+            if self.heading_capture:
+                self.heading_parts.append(data)
             self.out.append(data)
 
         def handle_entityref(self, name):
+            if self.heading_capture:
+                self.heading_parts.append(f"&{name};")
             self.out.append(f"&{name};")
 
         def handle_charref(self, name):
+            if self.heading_capture:
+                self.heading_parts.append(f"&#{name};")
             self.out.append(f"&#{name};")
 
         def handle_comment(self, data):
@@ -1378,7 +1731,14 @@ def main():
         body = demote_markdown_headings(body)
         body, anchor_count, toc_link_count = attach_heading_anchor_ids(body)
         body = sanitize_article_html(body)
-        body = rewrite_local_links(body, md_file, root, post_id_by_path)
+        body = rewrite_local_links(
+            body,
+            md_file,
+            root,
+            post_id_by_path,
+            post_slug=article_slug(post),
+            article_title=title,
+        )
         body += render_related_posts_html(post, available_posts)
         # The page template owns the single H1 article title; body content must
         # never introduce a second H1.
@@ -1569,6 +1929,7 @@ def main():
 
     english_pairs_updated = update_english_article_hreflang(root, slug_by_id)
     update_blog_archive_html(root, available_posts)
+    update_home_latest_posts_html(root, available_posts)
 
     korean_archive_entries = [
         {
