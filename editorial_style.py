@@ -160,7 +160,7 @@ _YOUTUBE_CHANNEL_PROMO = re.compile(
         <p\b[^>]*>\s*(?:<strong\b[^>]*>\s*)?[•·]?\s*(?:youtube|유튜브)\s*[:：]\s*(?:</strong>\s*)?(?:<br\s*/?>\s*)?
         <a\b(?=[^>]*\bhref\s*=\s*["']https://www\.youtube\.com/@sssrobotics/?["'])[^>]*>.*?</a>\s*</p>
         |
-        <li\b[^>]*>\s*(?:<strong\b[^>]*>\s*)?[•·]?\s*(?:youtube|유튜브)\s*[:：]\s*(?:</strong>\s*)?
+        <li\b[^>]*>\s*(?:<strong\b[^>]*>\s*)?[•·]?\s*(?:youtube|유튜브)\s*[:：]\s*(?:</strong>\s*)?(?:<br\s*/?>\s*)?
         <a\b(?=[^>]*\bhref\s*=\s*["']https://www\.youtube\.com/@sssrobotics/?["'])[^>]*>.*?</a>\s*</li>
     )""",
     flags=re.IGNORECASE | re.DOTALL | re.VERBOSE,
