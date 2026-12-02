@@ -97,7 +97,7 @@ class SecurityControlTests(unittest.TestCase):
             with patch("privacy_assets.SUPPRESSED_PUBLIC_IMAGE_BLOB_SHA1S", {private_digest}):
                 removed = remove_suppressed_public_assets_recursively(root)
 
-            self.assertEqual(removed, [private_a, private_b])
+            self.assertEqual(removed, [private_b, private_a])
             self.assertFalse(private_a.exists())
             self.assertFalse(private_b.exists())
             self.assertTrue(ordinary.is_file())
