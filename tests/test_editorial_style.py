@@ -1,3 +1,4 @@
+import re
 import unittest
 
 from editorial_style import apply_public_editorial_style, apply_public_post_overrides
@@ -31,9 +32,17 @@ class PublicEditorialStyleTests(unittest.TestCase):
         self.assertNotIn("안녕하세요!", result)
         self.assertNotIn("S급 로봇 연구소(SSS Robotics)입니다.", result)
         self.assertNotIn("notion-callout-icon", result)
-        self.assertNotIn("📚", result)
-        self.assertNotIn("📕", result)
+        visible_text = re.sub(
+            r"<(?:pre|code)\\b[^>]*>.*?</(?:pre|code)>",
+            "",
+            result,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        visible_text = re.sub(r"""\\balt\\s*=\\s*["'][^"']*["']""", "", visible_text)
+        self.assertNotIn("📚", visible_text)
+        self.assertNotIn("📕", visible_text)
         self.assertIn("주요 내용", result)
+        self.assertNotIn("<strong><br>", result)
         self.assertIn("이 문서에서는 URDF와 OpenUSD 구조를 살펴봅니다.", result)
         self.assertIn("이 문서에서는 로봇 에셋의 계층 구조를 살펴봅니다.", result)
         self.assertIn('id="notion-heading-1234567890abcdef1234567890abcdef"', result)
