@@ -88,6 +88,18 @@ class SecurityControlTests(unittest.TestCase):
                 + ordinary_ref,
                 encoding="utf-8",
             )
+            gallery = old_page_dir / "README.md"
+            gallery.write_text(
+                '# Image gallery\n\n'
+                'Intro text\n\n'
+                '## Private screenshot\n\n'
+                '[![private](./01_private.png)](source.png)\n\n'
+                '`01_private.png`\n\n'
+                '## Ordinary screenshot\n\n'
+                '[![ordinary](./02_ordinary.png)](source.png)\n\n'
+                '`02_ordinary.png`\n',
+                encoding="utf-8",
+            )
             duplicate_markdown.write_text(
                 '# Duplicate post\n\n'
                 '[![private](./duplicate-title_assets/01_private.png)](source.png)\n',
@@ -104,6 +116,12 @@ class SecurityControlTests(unittest.TestCase):
             self.assertNotIn("01_private.png", old_markdown.read_text(encoding="utf-8"))
             self.assertIn("02_ordinary.png", old_markdown.read_text(encoding="utf-8"))
             self.assertNotIn("01_private.png", duplicate_markdown.read_text(encoding="utf-8"))
+            gallery_text = gallery.read_text(encoding="utf-8")
+            self.assertNotIn("Private screenshot", gallery_text)
+            self.assertNotIn("01_private.png", gallery_text)
+            self.assertIn("Ordinary screenshot", gallery_text)
+            self.assertIn("02_ordinary.png", gallery_text)
+            self.assertIn("Intro text", gallery_text)
 
     def test_suppressed_image_blocks_are_not_replaced_with_notion_urls(self):
         block = {

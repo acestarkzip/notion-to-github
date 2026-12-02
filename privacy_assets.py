@@ -87,37 +87,75 @@ def remove_suppressed_public_assets_recursively(content_root: Path) -> List[Path
             continue
         removed_all.extend(removed)
 
-        markdown_path = asset_dir.with_name(asset_dir.name[:-len("_assets")] + ".md")
-        if not markdown_path.is_file():
-            continue
-        try:
-            original = markdown_path.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            continue
-
         tokens = set()
+        filenames = {image_path.name for image_path in removed}
         for image_path in removed:
             tokens.add(f"{asset_dir.name}/{image_path.name}")
             tokens.add(
                 f"{quote(asset_dir.name, safe='')}/{quote(image_path.name, safe='')}"
             )
 
-        kept_lines = []
-        changed = False
-        for line in original.splitlines(keepends=True):
-            references_removed_image = any(token in line for token in tokens)
-            is_image_block_line = (
-                "notion-image" in line
-                or line.lstrip().startswith("![")
-                or line.lstrip().startswith("[![")
-                or '<image source="' in line
-            )
-            if references_removed_image and is_image_block_line:
-                changed = True
-                continue
-            kept_lines.append(line)
+        # Remove the exact image block from the sibling exported article.
+        markdown_path = asset_dir.with_name(asset_dir.name[:-len("_assets")] + ".md")
+        if markdown_path.is_file():
+            try:
+                original = markdown_path.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                original = None
+            if original is not None:
+                kept_lines = []
+                changed = False
+                for line in original.splitlines(keepends=True):
+                    references_removed_image = any(token in line for token in tokens)
+                    is_image_block_line = (
+                        "notion-image" in line
+                        or line.lstrip().startswith("![")
+                        or line.lstrip().startswith("[![")
+                        or '<image source="' in line
+                    )
+                    if references_removed_image and is_image_block_line:
+                        changed = True
+                        continue
+                    kept_lines.append(line)
+                if changed:
+                    markdown_path.write_text("".join(kept_lines), encoding="utf-8", newline="")
 
-        if changed:
-            markdown_path.write_text("".join(kept_lines), encoding="utf-8", newline="")
+        # Asset gallery READMEs contain a heading, image preview link, and filename
+        # per asset. Remove the whole gallery section for each denied image while
+        # leaving all other gallery entries and the introductory text intact.
+        gallery_path = asset_dir / "README.md"
+        if gallery_path.is_file():
+            try:
+                gallery_lines = gallery_path.read_text(encoding="utf-8").splitlines(keepends=True)
+            except (OSError, UnicodeError):
+                gallery_lines = None
+            if gallery_lines is not None:
+                preamble = []
+                sections = []
+                current = None
+                for line in gallery_lines:
+                    if line.startswith("## "):
+                        if current is not None:
+                            sections.append(current)
+                        current = [line]
+                    elif current is not None:
+                        current.append(line)
+                    else:
+                        preamble.append(line)
+                if current is not None:
+                    sections.append(current)
+
+                kept_sections = []
+                removed_section = False
+                for section in sections:
+                    section_text = "".join(section)
+                    if any(filename in section_text for filename in filenames):
+                        removed_section = True
+                        continue
+                    kept_sections.append(section)
+
+                if removed_section:
+                    updated_gallery = "".join(preamble + [line for section in kept_sections for line in section])
+                    gallery_path.write_text(updated_gallery, encoding="utf-8", newline="")
 
     return removed_all
