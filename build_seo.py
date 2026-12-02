@@ -53,6 +53,10 @@ RAW_ASSET_BASE = os.environ.get(
 ARTICLE_IMAGE_DIR = "images/articles"
 ARTICLE_IMAGE_MAX_DIMENSION = 1920
 ARTICLE_IMAGE_WEBP_QUALITY = 88
+ARTICLE_IMAGE_RESPONSIVE_WIDTHS = (480, 960, 1440)
+ARTICLE_IMAGE_SIZES = "(max-width: 800px) calc(100vw - 40px), 760px"
+SITE_OPTIMIZED_IMAGE_DIR = "images/optimized"
+SITE_BANNER_WIDTHS = (640, 1280)
 HOME_LATEST_POSTS_LIMIT = 5
 HOME_LATEST_START_MARKER = "<!-- SSS_ROBOTICS_LATEST_POSTS_START -->"
 HOME_LATEST_END_MARKER = "<!-- SSS_ROBOTICS_LATEST_POSTS_END -->"
@@ -78,7 +82,10 @@ def sanitize_article_html(fragment: str) -> str:
         "h1": {"id", "style"}, "h2": {"id", "style"},
         "h3": {"id", "style"}, "h4": {"id", "style"},
         "h5": {"id", "style"}, "h6": {"id", "style"},
-        "img": {"src", "alt", "title", "width", "height", "class", "style"},
+        "img": {
+            "src", "srcset", "sizes", "alt", "title", "width", "height",
+            "class", "style", "decoding", "loading", "fetchpriority",
+        },
         "p": {"class", "style"},
         "blockquote": {"class", "style"},
         "ul": {"class", "style"},
@@ -111,17 +118,18 @@ def sanitize_article_html(fragment: str) -> str:
 
 
 SITE_FAVICON_BLOCK = (
-    '  <!-- SSS Robotics official favicon: use one stable site-wide icon -->\n'
-    '  <link rel="icon" type="image/png" href="/favicon.png">\n'
-    '  <link rel="apple-touch-icon" href="/favicon.png">'
+    '  <!-- SSS Robotics optimized, multi-resolution favicon set -->\n'
+    '  <link rel="icon" href="/favicon.ico" sizes="any">\n'
+    '  <link rel="icon" type="image/png" sizes="64x64" href="/favicon-64.png">\n'
+    '  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">'
 )
 
 
 def normalize_site_favicon_links(page, page_id="unknown"):
     """Emit the same stable favicon links on every generated article page.
 
-    The homepage uses /favicon.png. Generated post pages must use that exact
-    URL too, rather than a dated query-string URL or stale ICO declaration.
+    The homepage uses a compact ICO/PNG pair and a dedicated 180px Apple icon.
+    Generated post pages use the same stable, optimized paths.
     Existing icon-related links in post.html are removed first so repeated
     builds cannot accumulate duplicate declarations.
     """
@@ -1179,19 +1187,25 @@ def optimize_article_image(site_root, relative_path, post_slug, image_index, art
     prefix = f"image-{int(image_index):02d}-{digest}"
 
     # A previously generated derivative with the same source hash is immutable
-    # and can be reused on every daily Notion sync.
+    # and can be reused on every daily Notion sync. Responsive variants are
+    # regenerated only when missing, and all outputs remain separate from TIL.
     existing = next(iter(sorted(output_dir.glob(prefix + ".*"))), None)
     if existing and existing.is_file():
         try:
             with Image.open(existing) as cached_image:
                 width, height = cached_image.size
-            return {
+            srcset = build_responsive_image_srcset(root, existing, prefix)
+            result = {
                 "url": SITE_URL + "/" + quote(existing.relative_to(root).as_posix(), safe="/-._~"),
                 "width": width,
                 "height": height,
                 "alt": _article_image_alt("", source, article_title),
                 "source_path": relative.as_posix(),
             }
+            if srcset:
+                result["srcset"] = srcset
+                result["sizes"] = ARTICLE_IMAGE_SIZES
+            return result
         except (OSError, ValueError):
             existing.unlink(missing_ok=True)
 
@@ -1237,13 +1251,216 @@ def optimize_article_image(site_root, relative_path, post_slug, image_index, art
         print(f"[WARN] image optimization skipped for {relative.as_posix()}: {error}")
         return None
 
-    return {
+    result = {
         "url": SITE_URL + "/" + quote(output.relative_to(root).as_posix(), safe="/-._~"),
         "width": width,
         "height": height,
         "alt": _article_image_alt("", source, article_title),
-                "source_path": relative.as_posix(),
+        "source_path": relative.as_posix(),
     }
+    srcset = build_responsive_image_srcset(root, output, prefix)
+    if srcset:
+        result["srcset"] = srcset
+        result["sizes"] = ARTICLE_IMAGE_SIZES
+    return result
+
+
+def build_responsive_image_srcset(site_root, image_path, prefix):
+    """Create same-format responsive variants and return an absolute srcset."""
+    root = Path(site_root).resolve()
+    image_path = Path(image_path).resolve()
+    try:
+        image_path.relative_to(root)
+        with Image.open(image_path) as original:
+            if bool(getattr(original, "is_animated", False)):
+                return ""
+            image_format = str(original.format or "").upper()
+            if image_format not in {"WEBP", "JPEG", "PNG"}:
+                return ""
+            original.load()
+            width, height = original.size
+            has_alpha = (
+                "A" in original.getbands()
+                or "transparency" in getattr(original, "info", {})
+            )
+            variants = []
+            for target_width in ARTICLE_IMAGE_RESPONSIVE_WIDTHS:
+                if target_width >= width:
+                    continue
+                target_height = max(1, round(height * target_width / width))
+                variant_path = image_path.with_name(f"{prefix}-{target_width}{image_path.suffix}")
+                if not variant_path.is_file():
+                    variant = original.copy()
+                    variant.thumbnail(
+                        (target_width, target_height),
+                        Image.Resampling.LANCZOS,
+                    )
+                    if image_format == "WEBP":
+                        variant = variant.convert("RGBA" if has_alpha else "RGB")
+                        variant.save(
+                            variant_path,
+                            format="WEBP",
+                            quality=82,
+                            method=6,
+                        )
+                    elif image_format == "JPEG":
+                        variant = variant.convert("RGB")
+                        variant.save(
+                            variant_path,
+                            format="JPEG",
+                            quality=84,
+                            optimize=True,
+                            progressive=True,
+                        )
+                    else:
+                        if has_alpha:
+                            variant = variant.convert("RGBA")
+                        elif variant.mode not in {"RGB", "L"}:
+                            variant = variant.convert("RGB")
+                        variant.save(
+                            variant_path,
+                            format="PNG",
+                            optimize=True,
+                            compress_level=9,
+                        )
+                with Image.open(variant_path) as generated:
+                    actual_width = generated.size[0]
+                variants.append((actual_width, variant_path))
+
+            # Include the full-size derivative as the largest srcset candidate.
+            variants.append((width, image_path))
+            variants.sort(key=lambda item: item[0])
+            entries = []
+            for candidate_width, candidate_path in variants:
+                relative = candidate_path.relative_to(root).as_posix()
+                url = SITE_URL + "/" + quote(relative, safe="/-._~")
+                entries.append(f"{url} {candidate_width}w")
+            return ", ".join(entries)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return ""
+
+
+def _save_webp_variant(source_path, output_path, max_width, quality=84):
+    """Save one width-limited WebP derivative without changing its source."""
+    with Image.open(source_path) as original:
+        if bool(getattr(original, "is_animated", False)):
+            return None
+        image = ImageOps.exif_transpose(original)
+        image.load()
+        if image.width > max_width:
+            target_height = max(1, round(image.height * max_width / image.width))
+            image = image.resize(
+                (max_width, target_height),
+                Image.Resampling.LANCZOS,
+            )
+        has_alpha = (
+            "A" in image.getbands()
+            or "transparency" in getattr(image, "info", {})
+        )
+        image = image.convert("RGBA" if has_alpha else "RGB")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        image.save(
+            output_path,
+            format="WEBP",
+            quality=quality,
+            method=6,
+        )
+        return image.size
+
+
+def optimize_site_brand_assets(site_root):
+    """Build lightweight banner, logo, and favicon assets while preserving originals."""
+    root = Path(site_root).resolve()
+    optimized_dir = root / SITE_OPTIMIZED_IMAGE_DIR
+    results = {}
+
+    banner_sources = {
+        "sssrobotics_youtube_banner": root / "images" / "sssrobotics_youtube_banner_trimmed.png",
+        "sssrobotics_github_banner": root / "images" / "sssrobotics_github_banner_trimmed.png",
+    }
+    for asset_name, source_path in banner_sources.items():
+        if not source_path.is_file():
+            print(f"[WARN] brand banner source not found: {source_path}")
+            continue
+        for target_width in SITE_BANNER_WIDTHS:
+            output_path = optimized_dir / f"{asset_name}-{target_width}.webp"
+            try:
+                dimensions = _save_webp_variant(source_path, output_path, target_width)
+                if dimensions:
+                    results[output_path.relative_to(root).as_posix()] = {
+                        "width": dimensions[0],
+                        "height": dimensions[1],
+                        "bytes": output_path.stat().st_size,
+                    }
+            except (OSError, ValueError, Image.DecompressionBombError) as error:
+                print(f"[WARN] brand image optimization skipped for {source_path}: {error}")
+
+    logo_source = root / "images" / "sss-robotics-logo.png"
+    if logo_source.is_file():
+        logo_output = optimized_dir / "sss-robotics-logo.webp"
+        try:
+            dimensions = _save_webp_variant(logo_source, logo_output, 320, quality=86)
+            if dimensions:
+                results[logo_output.relative_to(root).as_posix()] = {
+                    "width": dimensions[0],
+                    "height": dimensions[1],
+                    "bytes": logo_output.stat().st_size,
+                }
+        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            print(f"[WARN] logo optimization skipped for {logo_source}: {error}")
+
+    favicon_source = root / "favicon.png"
+    if favicon_source.is_file():
+        try:
+            with Image.open(favicon_source) as original:
+                icon = ImageOps.exif_transpose(original).convert("RGBA")
+                icon.load()
+
+            def square_icon(size):
+                contained = ImageOps.contain(
+                    icon,
+                    (size, size),
+                    Image.Resampling.LANCZOS,
+                )
+                canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+                canvas.alpha_composite(
+                    contained,
+                    ((size - contained.width) // 2, (size - contained.height) // 2),
+                )
+                return canvas
+
+            favicon_png = root / "favicon-64.png"
+            square_icon(64).save(
+                favicon_png,
+                format="PNG",
+                optimize=True,
+                compress_level=9,
+            )
+            apple_icon = root / "apple-touch-icon.png"
+            square_icon(180).save(
+                apple_icon,
+                format="PNG",
+                optimize=True,
+                compress_level=9,
+            )
+            square_icon(180).save(
+                root / "favicon.ico",
+                format="ICO",
+                sizes=[(16, 16), (32, 32), (48, 48)],
+            )
+            for icon_path in (favicon_png, apple_icon, root / "favicon.ico"):
+                results[icon_path.relative_to(root).as_posix()] = {
+                    "bytes": icon_path.stat().st_size,
+                }
+        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            print(f"[WARN] favicon optimization skipped for {favicon_source}: {error}")
+
+    total_bytes = sum(item["bytes"] for item in results.values())
+    print(
+        f"[ASSETS] optimized {len(results)} brand asset variants "
+        f"({total_bytes:,} bytes); original source assets remain untouched"
+    )
+    return results
 
 
 def protect_standalone_hashtag_rows(markdown_text):
@@ -1605,6 +1822,9 @@ def rewrite_local_links(
                         self.last_heading,
                     )
                     self.set_attr(new_attrs, "alt", alt_value)
+                    if prepared_image.get("srcset"):
+                        self.set_attr(new_attrs, "srcset", prepared_image["srcset"])
+                        self.set_attr(new_attrs, "sizes", prepared_image.get("sizes", ARTICLE_IMAGE_SIZES))
                 elif not alt_value:
                     self.set_attr(new_attrs, "alt", self.last_heading or article_title or BRAND)
 
@@ -1681,6 +1901,7 @@ def main():
         raise SystemExit("Refusing to build from a non-authoritative blog index")
 
     template = template_path.read_text(encoding="utf-8")
+    optimize_site_brand_assets(root)
     slug_by_id = load_or_create_article_slugs(root, index["posts"])
     # Expose the stable path in the public index so the browser-side archive
     # renderer uses exactly the same URL as the static HTML and RSS generator.
