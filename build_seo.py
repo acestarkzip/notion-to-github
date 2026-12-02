@@ -1905,12 +1905,7 @@ def strip_static_article_markdown_runtime(page_html: str) -> str:
         "https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js",
     )
     for source in unused_scripts:
-        pattern = re.compile(
-            r'^[ \\t]*<script\\s+src="' + re.escape(source)
-            + r'"\\s+defer></script>[ \\t]*(?:\\r?\\n|$)',
-            flags=re.IGNORECASE | re.MULTILINE,
-        )
-        page_html = pattern.sub("", page_html)
+        page_html = page_html.replace(f'<script src="{source}" defer></script>', "")
     return page_html
 
 def main():
