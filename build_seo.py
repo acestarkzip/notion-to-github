@@ -53,7 +53,7 @@ RAW_ASSET_BASE = os.environ.get(
 ARTICLE_IMAGE_DIR = "images/articles"
 ARTICLE_IMAGE_MAX_DIMENSION = 1920
 ARTICLE_IMAGE_WEBP_QUALITY = 88
-ARTICLE_IMAGE_RESPONSIVE_WIDTHS = (480, 960, 1440)
+ARTICLE_IMAGE_RESPONSIVE_WIDTHS = (480, 768, 960, 1440)
 ARTICLE_IMAGE_SIZES = "(max-width: 800px) calc(100vw - 40px), 760px"
 SITE_OPTIMIZED_IMAGE_DIR = "images/optimized"
 SITE_BANNER_WIDTHS = (640, 768, 1280)
@@ -1005,8 +1005,24 @@ def render_static_archive_html(posts, total_count=None):
     return "\n        ".join(items)
 
 
+def update_archive_static_post_count_html(page_html: str, total_count: int) -> str:
+    """Write the archive item count into crawlable HTML before JavaScript runs."""
+    pattern = re.compile(
+        r'(<strong\\s+id=["\\']post-count["\\']\\s*>).*?(</strong>)',
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    updated, replaced = pattern.subn(
+        lambda match: match.group(1) + str(max(0, int(total_count))) + match.group(2),
+        page_html,
+        count=1,
+    )
+    if replaced != 1:
+        raise RuntimeError("blog.html must contain exactly one #post-count strong element")
+    return updated
+
+
 def update_blog_archive_html(site_root, posts):
-    """Replace the marked fallback archive with current static article links."""
+    """Replace the marked archive with static article links and a static count."""
     blog_path = Path(site_root) / "blog.html"
     if not blog_path.is_file():
         print("[WARN] blog.html not found; static archive links were not written")
@@ -1025,9 +1041,10 @@ def update_blog_archive_html(site_root, posts):
         raise RuntimeError("blog.html static archive markers are reversed")
 
     archive_html = render_static_archive_html(posts)
-    updated = content[:start] + "\n        " + archive_html + "\n        " + content[end:]
-    blog_path.write_text(updated, encoding="utf-8", newline="\n")
-    print(f"[SEO] wrote {len(posts)} crawlable article links to blog.html")
+    updated = content[:start] + "\\n        " + archive_html + "\\n        " + content[end:]
+    updated = update_archive_static_post_count_html(updated, len(posts))
+    blog_path.write_text(updated, encoding="utf-8", newline="\\n")
+    print(f"[SEO] wrote {len(posts)} crawlable article links and static count to blog.html")
 
 
 
@@ -1908,6 +1925,31 @@ def strip_static_article_markdown_runtime(page_html: str) -> str:
         page_html = page_html.replace(f'<script src="{source}" defer></script>', "")
     return page_html
 
+def defer_static_article_main_script(page_html: str) -> str:
+    """Load shared page behavior after the static article has had its first paint."""
+    script_tag = '<script src="/js/main.js" defer></script>'
+    if script_tag not in page_html:
+        return page_html
+    page_html = page_html.replace(script_tag, "", 1)
+    loader = """<script>
+(() => {
+  const schedule = window.requestAnimationFrame
+    ? window.requestAnimationFrame.bind(window)
+    : (callback) => window.setTimeout(callback, 16);
+  schedule(() => schedule(() => window.setTimeout(() => {
+    const script = document.createElement("script");
+    script.src = "/js/main.js";
+    script.async = true;
+    document.body.appendChild(script);
+  }, 140)));
+})();
+</script>
+"""
+    if "</body>" not in page_html.lower():
+        raise RuntimeError("Generated article page has no closing body tag")
+    return re.sub(r"</body>", lambda match: loader + match.group(0), page_html, count=1, flags=re.IGNORECASE)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--site-dir", default="pages-site")
@@ -2114,6 +2156,7 @@ def main():
         page = page.replace(loading, body)
         page = page.replace('<script src="/js/post.js" defer></script>', "")
         page = strip_static_article_markdown_runtime(page)
+        page = defer_static_article_main_script(page)
 
         out = root / "posts" / slug / "index.html"
         out.parent.mkdir(parents=True, exist_ok=True)
