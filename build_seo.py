@@ -431,7 +431,7 @@ def is_generated_legacy_article_page(old_text, old_id):
         return True
     expected_canonical = f"{SITE_URL}/posts/{old_id}/"
     canonical_match = re.search(
-        r"<link\\s+rel=[\"']canonical[\"']\\s+href=[\"']([^\"']+)[\"']",
+        r"<link\s+rel=[\"']canonical[\"']\s+href=[\"']([^\"']+)[\"']",
         old_text,
         flags=re.I,
     )
@@ -439,9 +439,9 @@ def is_generated_legacy_article_page(old_text, old_id):
         return bool(canonical_match and canonical_match.group(1) == expected_canonical)
     if not re.fullmatch(r"[0-9a-f]{32}", str(old_id or "")):
         return False
-    has_blogposting = re.search(r'"@type"\\s*:\\s*"BlogPosting"', old_text)
+    has_blogposting = re.search(r'"@type"\s*:\s*"BlogPosting"', old_text)
     author_pattern = (
-        r"<meta\\s+name=[\"']author[\"']\\s+content=[\"']"
+        r"<meta\s+name=[\"']author[\"']\s+content=[\"']"
         + re.escape(BRAND)
         + r"[\"']"
     )
