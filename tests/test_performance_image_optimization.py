@@ -93,8 +93,15 @@ class ResponsiveArticleImageTests(unittest.TestCase):
             results = optimize_site_brand_assets(root)
 
             self.assertIn("images/optimized/sssrobotics_youtube_banner-640.webp", results)
+            self.assertIn("images/optimized/sssrobotics_youtube_banner-768.webp", results)
             self.assertIn("images/optimized/sssrobotics_youtube_banner-1280.webp", results)
+            self.assertTrue((images / "optimized" / "sss-robotics-logo-96.webp").is_file())
+            self.assertTrue((images / "optimized" / "sss-robotics-logo-192.webp").is_file())
             self.assertTrue((images / "optimized" / "sss-robotics-logo.webp").is_file())
+            with Image.open(images / "optimized" / "sss-robotics-logo-96.webp") as logo_96:
+                self.assertEqual(logo_96.size, (96, 96))
+            with Image.open(images / "optimized" / "sss-robotics-logo-192.webp") as logo_192:
+                self.assertEqual(logo_192.size, (192, 192))
             self.assertTrue((root / "favicon-64.png").is_file())
             self.assertTrue((root / "apple-touch-icon.png").is_file())
             self.assertTrue((root / "favicon.ico").is_file())
