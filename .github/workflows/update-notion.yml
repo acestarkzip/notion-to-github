@@ -1,6 +1,15 @@
 name: Update Notion Log (Safe Overlay)
 
 on:
+  # SEO generator/exporter changes must rebuild every active Notion article,
+  # so the deployed HTML, slugs, hreflang, sitemap, and RSS stay in sync.
+  push:
+    branches:
+      - master
+    paths:
+      - "update_readme.py"
+      - "build_seo.py"
+      - ".github/workflows/update-notion.yml"
   schedule:
     # 매일 한국 시간 19:07: 오늘(TODAY) 날짜 속성의 문서 본문을 동기화합니다.
     - cron: '7 19 * * *'
@@ -133,6 +142,11 @@ jobs:
             esac
             echo ">> GitHub schedule payload: $NORMALIZED_CRON"
             echo ">> 예약 실행 조회 기준: $FETCH_MODE"
+          elif [[ "$EVENT_NAME" == "push" ]]; then
+            # Changes to the exporter or SEO builder require a complete rebuild
+            # so every existing published article adopts the current metadata rules.
+            FETCH_MODE="ALL"
+            echo ">> 코드 변경 감지: 전체 Notion 아카이브를 재생성합니다."
           else
             case "${INPUT_FETCH_MODE,,}" in
               today) FETCH_MODE="TODAY" ;;
