@@ -92,6 +92,14 @@ def _editorial_text(value: str) -> str:
     for old, new in replacements:
         text = text.replace(old, new)
 
+    # Remove only the recurring lab greeting; preserve ordinary greetings in examples
+    # and all code/preformatted content (the HTML parser skips code nodes).
+    text = re.sub(
+        r"""안녕하세요\s*[,，!！.。]?\s*[‘'“"]?\s*S급\s*로봇\s*연구소\s*[’'”"]?\s*입니다\s*[.!。]?""",
+        "",
+        text,
+    )
+
     text = re.sub(r"이번\s+(EP\.\s*\d+)\s*에서는", r"\1에서는", text, flags=re.I)
     text = re.sub(r"\b오늘은\b", "이 문서에서는", text)
     text = re.sub(r"[ \t]{2,}", " ", text)
@@ -148,9 +156,14 @@ class _EditorialHTMLParser(HTMLParser):
 
 
 _YOUTUBE_CHANNEL_PROMO = re.compile(
-    r"""(?:<p\b[^>]*>\s*)?<strong\b[^>]*>\s*[•·]?\s*(?:youtube|유튜브)\s*[:：]\s*</strong>\s*"""
-    r"""(?:<br\s*/?>\s*)?<a\b(?=[^>]*\bhref\s*=\s*["']https://www\.youtube\.com/@sssrobotics/?["'])[^>]*>.*?</a>\s*(?:</p>)?""",
-    flags=re.IGNORECASE | re.DOTALL,
+    r"""(?:
+        <p\b[^>]*>\s*(?:<strong\b[^>]*>\s*)?[•·]?\s*(?:youtube|유튜브)\s*[:：]\s*(?:</strong>\s*)?(?:<br\s*/?>\s*)?
+        <a\b(?=[^>]*\bhref\s*=\s*["']https://www\.youtube\.com/@sssrobotics/?["'])[^>]*>.*?</a>\s*</p>
+        |
+        <li\b[^>]*>\s*(?:<strong\b[^>]*>\s*)?[•·]?\s*(?:youtube|유튜브)\s*[:：]\s*(?:</strong>\s*)?
+        <a\b(?=[^>]*\bhref\s*=\s*["']https://www\.youtube\.com/@sssrobotics/?["'])[^>]*>.*?</a>\s*</li>
+    )""",
+    flags=re.IGNORECASE | re.DOTALL | re.VERBOSE,
 )
 _CALLOUT_ICON = re.compile(
     r"""<span\b(?=[^>]*\bclass\s*=\s*["'][^"']*\bnotion-callout-icon\b[^"']*["'])[^>]*>.*?</span>""",
