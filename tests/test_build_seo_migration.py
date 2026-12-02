@@ -74,7 +74,9 @@ class TestReadableArticleSlugMigration(unittest.TestCase):
             legacy_path = Path(temp_dir) / "posts" / page_id / "index.html"
             legacy_path.parent.mkdir(parents=True)
             legacy_path.write_text(
-                "<!doctype html>\n" + build_seo.GENERATED_MARKER + "\n<html><head></head></html>",
+                "<!doctype html>\n"
+                + build_seo.GENERATED_MARKER
+                + f'<html><head><link rel="canonical" href="https://www.sssrobotics.com/posts/{page_id}/"></head></html>',
                 encoding="utf-8",
             )
 
