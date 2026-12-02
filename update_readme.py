@@ -30,6 +30,11 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple
 from urllib.parse import quote, unquote, urljoin, urlparse
 
 import requests
+from privacy_assets import (
+    SUPPRESSED_PUBLIC_ASSET,
+    SUPPRESSED_PUBLIC_IMAGE_BLOB_SHA1S,
+    git_blob_sha1_from_file,
+)
 
 
 # =======================================================
@@ -72,6 +77,7 @@ ALLOWED_ATTACHMENT_EXTENSIONS = frozenset({
 ALLOWED_IMAGE_EXTENSIONS = frozenset({
     ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff",
 })
+
 MAX_API_RETRIES = 4
 MAX_BLOCK_DEPTH = 30
 API_MIN_INTERVAL_SECONDS = 0.35  # Notion API 요청 속도 제한을 고려
@@ -806,6 +812,7 @@ def detect_image_extension(prefix: bytes) -> Optional[str]:
     return None
 
 
+
 def download_notion_file(
     url: str,
     block_id: str,
@@ -819,10 +826,19 @@ def download_notion_file(
     이미지 파일은 응답 본문 시그니처를 확인해 확장자 불일치/HTML 오류 페이지 저장을 방지합니다.
     페이지별 asset_index와 의미 있는 이름을 결합해 서로 다른 이미지가 덮어써지지 않게 합니다.
     """
+    def omit_unverified_image(reason: str) -> Optional[str]:
+        if asset_kind == "image":
+            log(
+                ">> [PRIVACY] Omitted an image because its bytes could not be verified; "
+                f"the original source URL will not be published ({reason})."
+            )
+            return SUPPRESSED_PUBLIC_ASSET
+        return None
+
     if not DOWNLOAD_NOTION_FILES or not url:
-        return None
+        return omit_unverified_image("image download disabled or URL missing")
     if not url.startswith("https://"):
-        return None
+        return omit_unverified_image("non-HTTPS source URL")
 
     asset_dir.mkdir(parents=True, exist_ok=True)
     index_tag = f"{max(1, int(asset_index)):02d}"
@@ -926,6 +942,16 @@ def download_notion_file(
                 if asset_kind == "image" and actual_ext not in ALLOWED_IMAGE_EXTENSIONS:
                     raise ValueError(f"안전한 래스터 이미지 형식이 아닙니다: {actual_ext}")
 
+                if asset_kind == "image":
+                    git_blob_sha1 = git_blob_sha1_from_file(temp_path, total)
+                    if git_blob_sha1 in SUPPRESSED_PUBLIC_IMAGE_BLOB_SHA1S:
+                        temp_path.unlink(missing_ok=True)
+                        log(
+                            ">> [PRIVACY] Suppressed a previously reviewed public image "
+                            f"(Git blob {git_blob_sha1[:12]}); Notion source was left untouched."
+                        )
+                        return SUPPRESSED_PUBLIC_ASSET
+
                 filename = f"{index_tag}_{label}{actual_ext}"
                 destination = asset_dir / filename
 
@@ -940,6 +966,8 @@ def download_notion_file(
                 raise
 
     except (requests.RequestException, OSError, ValueError) as exc:
+        if asset_kind == "image":
+            return omit_unverified_image(f"download/validation failure: {type(exc).__name__}")
         log(f">> [WARN] 파일 다운로드 실패. 원본 링크를 사용합니다: {exc}")
         return None
 
@@ -1132,9 +1160,14 @@ def render_file_block(
             asset_index=asset_index,
             asset_kind=block_type,
         )
+        if block_type == "image" and local_path == SUPPRESSED_PUBLIC_ASSET:
+            log(">> [PRIVACY] A blocked or unverified image block was omitted from the public Markdown export.")
+            return ""
         if block_type == "image" and local_path:
             log(f">> [MEDIA-NAME] saved='{Path(unquote(urlparse(local_path).path)).name}'")
 
+    if local_path == SUPPRESSED_PUBLIC_ASSET:
+        return ""
     target = local_path or url
     if not target:
         return f"> [파일을 가져오지 못했습니다: {title}]\n\n"
@@ -1325,6 +1358,8 @@ def render_media_block_html(
             asset_index=asset_counter[0], asset_kind=block_type,
         )
 
+    if local_path == SUPPRESSED_PUBLIC_ASSET:
+        return ""
     target = local_path or url
     safe_target = safe_html_url(target)
     if not safe_target:
@@ -1468,6 +1503,9 @@ def render_callout_icon_html(
             asset_index=asset_counter[0],
             asset_kind="image",
         )
+        if local_path == SUPPRESSED_PUBLIC_ASSET:
+            log(f">> [PRIVACY] Omitted blocked or unverified callout image from block {str(block.get('id') or 'unknown')[:8]}.")
+            return ""
         if local_path:
             target = local_path
 
