@@ -54,28 +54,56 @@ def changed_paths(repo: Path) -> list[str]:
     return paths
 
 
-def load_markdown_to_url_map(repo: Path) -> dict[str, str]:
+def load_post_url_maps(repo: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """Load current Markdown and Notion-ID mappings to canonical article URLs.
+
+    The SEO builder writes seo_slug into blog-index.json before this notifier runs.
+    During migration, legacy ID-based pages redirect to these readable canonical
+    URLs, so IndexNow must submit the canonical slug URL, not the legacy redirect.
+    """
     index_path = repo / "TIL" / "blog-index.json"
     if not index_path.is_file():
-        return {}
+        return {}, {}
 
     try:
         payload = json.loads(index_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         print(f"::warning::blog-index.json을 읽지 못했습니다: {exc}")
-        return {}
+        return {}, {}
 
-    result: dict[str, str] = {}
+    markdown_map: dict[str, str] = {}
+    page_id_map: dict[str, str] = {}
     for post in payload.get("posts", []):
+        if not isinstance(post, dict):
+            continue
         relative = str(post.get("path") or "").replace("\\", "/").lstrip("/")
         page_id = re.sub(r"[^0-9a-f]", "", str(post.get("notion_page_id") or "").lower())
-        if relative and re.fullmatch(r"[0-9a-f]{32}", page_id):
-            result[relative.lower()] = f"{SITE_URL}/posts/{page_id}/"
-    return result
+        seo_slug = str(post.get("seo_slug") or "").strip().lower()
+
+        if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", seo_slug):
+            canonical_url = f"{SITE_URL}/posts/{seo_slug}/"
+        elif re.fullmatch(r"[0-9a-f]{32}", page_id):
+            # Backward compatibility for an index created before readable slugs.
+            canonical_url = f"{SITE_URL}/posts/{page_id}/"
+        else:
+            continue
+
+        if relative:
+            markdown_map[relative.lower()] = canonical_url
+        if re.fullmatch(r"[0-9a-f]{32}", page_id):
+            page_id_map[page_id] = canonical_url
+
+    return markdown_map, page_id_map
+
+
+def load_markdown_to_url_map(repo: Path) -> dict[str, str]:
+    """Backward-compatible Markdown-to-canonical-URL map."""
+    markdown_map, _page_id_map = load_post_url_maps(repo)
+    return markdown_map
 
 
 def urls_for_changed_paths(repo: Path, paths: list[str]) -> list[str]:
-    markdown_map = load_markdown_to_url_map(repo)
+    markdown_map, page_id_map = load_post_url_maps(repo)
     urls: set[str] = set()
 
     for raw_path in paths:
@@ -98,18 +126,26 @@ def urls_for_changed_paths(repo: Path, paths: list[str]) -> list[str]:
             continue
 
         english_article_match = re.fullmatch(
-            r"en/articles/([a-z0-9][a-z0-9-]*)/index\.html", path, re.IGNORECASE
+            r"en/articles/([a-z0-9][a-z0-9-]*)/index\\.html", path, re.IGNORECASE
         )
         if english_article_match:
             urls.add(f"{SITE_URL}/en/articles/{english_article_match.group(1)}/")
             continue
 
-        post_match = re.fullmatch(r"posts/([0-9a-fA-F]{32})/index\.html", path)
+        post_match = re.fullmatch(r"posts/([^/]+)/index\\.html", path, re.IGNORECASE)
         if post_match:
-            page_id = post_match.group(1).lower()
-            # Also notify deleted static article URLs so participating engines
-            # can refresh their knowledge of pages removed from the public set.
-            urls.add(f"{SITE_URL}/posts/{page_id}/")
+            segment = post_match.group(1).lower()
+            if re.fullmatch(r"[0-9a-f]{32}", segment):
+                # A legacy ID URL now redirects to the matching readable canonical URL.
+                # Notify the canonical destination, not the non-canonical redirect.
+                mapped = page_id_map.get(segment)
+                if mapped:
+                    urls.add(mapped)
+                else:
+                    # Retain notifications for genuinely removed legacy pages.
+                    urls.add(f"{SITE_URL}/posts/{segment}/")
+            elif re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", segment):
+                urls.add(f"{SITE_URL}/posts/{segment}/")
             continue
 
         if path.lower().startswith("til/") and path.lower().endswith(".md"):
