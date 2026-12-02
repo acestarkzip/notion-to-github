@@ -51,6 +51,26 @@ class PublicEditorialStyleTests(unittest.TestCase):
         self.assertIn('alt="📷 로봇 에셋 구성"', result)
         self.assertIn('print("📚 오늘은 코드 예시입니다.")', result)
 
+    def test_removes_greeting_variants_and_unwrapped_channel_promotions(self):
+        source = '''<p>• Youtube : <br>
+<a href="https://www.youtube.com/@sssrobotics"><u>https://www.youtube.com/@sssrobotics</u></a></p>
+<strong>안녕하세요, ‘S급 로봇 연구소’ 입니다.<br>오늘의 기술 주제는 OpenUSD입니다.</strong>
+<ul>
+<li>Youtube : <a href="https://www.youtube.com/@sssrobotics">https://www.youtube.com/@sssrobotics</a></li>
+<li>Blog : <a href="https://www.sssrobotics.com/">https://www.sssrobotics.com</a></li>
+</ul>
+<p>참고 영상: <a href="https://www.youtube.com/watch?v=Cbx4EkjPe2A">OpenUSD 교육 영상</a></p>
+<pre><code>print("안녕하세요, ‘S급 로봇 연구소’ 입니다.")</code></pre>'''
+
+        result = apply_public_editorial_style(source)
+
+        self.assertNotIn("안녕하세요, ‘S급 로봇 연구소’ 입니다.", result)
+        self.assertNotIn("youtube.com/@sssrobotics", result)
+        self.assertIn("Blog :", result)
+        self.assertIn("https://www.sssrobotics.com/", result)
+        self.assertIn("https://www.youtube.com/watch?v=Cbx4EkjPe2A", result)
+        self.assertIn('print("안녕하세요, ‘S급 로봇 연구소’ 입니다.")', result)
+
     def test_preserves_real_technical_blockquotes_and_code(self):
         source = '''<blockquote><p><strong>한 줄 요약:</strong> ROS 2는 분산형 로봇 애플리케이션 프레임워크입니다.</p></blockquote>
 <p>Topic은 Publish–Subscribe 기반의 연속 데이터 전송에 적합합니다.</p>
