@@ -56,7 +56,8 @@ ARTICLE_IMAGE_WEBP_QUALITY = 88
 ARTICLE_IMAGE_RESPONSIVE_WIDTHS = (480, 960, 1440)
 ARTICLE_IMAGE_SIZES = "(max-width: 800px) calc(100vw - 40px), 760px"
 SITE_OPTIMIZED_IMAGE_DIR = "images/optimized"
-SITE_BANNER_WIDTHS = (640, 1280)
+SITE_BANNER_WIDTHS = (640, 768, 1280)
+SITE_LOGO_WIDTHS = (96, 192, 320)
 HOME_LATEST_POSTS_LIMIT = 5
 HOME_LATEST_START_MARKER = "<!-- SSS_ROBOTICS_LATEST_POSTS_START -->"
 HOME_LATEST_END_MARKER = "<!-- SSS_ROBOTICS_LATEST_POSTS_END -->"
@@ -1397,15 +1398,22 @@ def optimize_site_brand_assets(site_root):
 
     logo_source = root / "images" / "sss-robotics-logo.png"
     if logo_source.is_file():
-        logo_output = optimized_dir / "sss-robotics-logo.webp"
         try:
-            dimensions = _save_webp_variant(logo_source, logo_output, 320, quality=86)
-            if dimensions:
-                results[logo_output.relative_to(root).as_posix()] = {
-                    "width": dimensions[0],
-                    "height": dimensions[1],
-                    "bytes": logo_output.stat().st_size,
-                }
+            for target_width in SITE_LOGO_WIDTHS:
+                suffix = "" if target_width == 320 else f"-{target_width}"
+                logo_output = optimized_dir / f"sss-robotics-logo{suffix}.webp"
+                dimensions = _save_webp_variant(
+                    logo_source,
+                    logo_output,
+                    target_width,
+                    quality=84 if target_width < 320 else 86,
+                )
+                if dimensions:
+                    results[logo_output.relative_to(root).as_posix()] = {
+                        "width": dimensions[0],
+                        "height": dimensions[1],
+                        "bytes": logo_output.stat().st_size,
+                    }
         except (OSError, ValueError, Image.DecompressionBombError) as error:
             print(f"[WARN] logo optimization skipped for {logo_source}: {error}")
 
