@@ -477,6 +477,23 @@ jobs:
           print("기존 Markdown은 삭제하지 않았습니다. 변경된 페이지에서 더 이상 참조되지 않는 기존 미디어만 정리했습니다.")
           PY
 
+      # Sweep every historical export folder, not only the pages re-exported in this run.
+      # Duplicate Markdown snapshots may share the same reviewed private image blob.
+      - name: Remove reviewed private images from all historical Notion asset folders
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          from pathlib import Path
+          from privacy_assets import remove_suppressed_public_assets_recursively
+
+          root = Path("pages-site") / "TIL"
+          removed = remove_suppressed_public_assets_recursively(root)
+          print(f"[PRIVACY] Removed {len(removed)} reviewed private images from historical asset folders.")
+          for path in removed:
+              print(f"[PRIVACY] Removed {path.relative_to(Path('pages-site')).as_posix()}")
+          PY
+
       # 4) Notion 전체 데이터베이스 스냅샷을 기준으로 공개 게시글 목록을 생성합니다.
       # 삭제된 Notion 페이지의 Markdown은 보존하지만 blog-index.json에서는 제외합니다.
       - name: Build canonical blog index (Notion is source of truth)

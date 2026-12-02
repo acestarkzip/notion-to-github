@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 from typing import List
+from urllib.parse import quote
 
 # Git blob SHA-1s for the three exact raster images visually confirmed to expose
 # account-contact or workspace identifiers in the public archive.
@@ -56,3 +57,67 @@ def remove_suppressed_public_assets(asset_dir: Path) -> List[Path]:
             candidate.unlink()
             removed.append(candidate)
     return removed
+
+
+def remove_suppressed_public_assets_recursively(content_root: Path) -> List[Path]:
+    """Remove reviewed private images from every historical Notion asset folder.
+
+    Also remove the corresponding image-only Markdown line from the sibling
+    exported post, so stale duplicate exports do not retain broken or sensitive
+    image references after their exact image blobs have been removed.
+    """
+    root = Path(content_root)
+    if not root.is_dir():
+        return []
+
+    removed_all: List[Path] = []
+    asset_dirs = sorted(
+        (
+            path for path in root.rglob("*")
+            if path.is_dir()
+            and not path.is_symlink()
+            and path.name.lower().endswith("_assets")
+        ),
+        key=lambda item: item.as_posix().casefold(),
+    )
+
+    for asset_dir in asset_dirs:
+        removed = remove_suppressed_public_assets(asset_dir)
+        if not removed:
+            continue
+        removed_all.extend(removed)
+
+        markdown_path = asset_dir.with_name(asset_dir.name[:-len("_assets")] + ".md")
+        if not markdown_path.is_file():
+            continue
+        try:
+            original = markdown_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            continue
+
+        tokens = set()
+        for image_path in removed:
+            tokens.add(f"{asset_dir.name}/{image_path.name}")
+            tokens.add(
+                f"{quote(asset_dir.name, safe='')}/{quote(image_path.name, safe='')}"
+            )
+
+        kept_lines = []
+        changed = False
+        for line in original.splitlines(keepends=True):
+            references_removed_image = any(token in line for token in tokens)
+            is_image_block_line = (
+                "notion-image" in line
+                or line.lstrip().startswith("![")
+                or line.lstrip().startswith("[![")
+                or '<image source="' in line
+            )
+            if references_removed_image and is_image_block_line:
+                changed = True
+                continue
+            kept_lines.append(line)
+
+        if changed:
+            markdown_path.write_text("".join(kept_lines), encoding="utf-8", newline="")
+
+    return removed_all
