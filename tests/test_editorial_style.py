@@ -65,7 +65,7 @@ class PublicEditorialStyleTests(unittest.TestCase):
         result = apply_public_editorial_style(source)
 
         visible_result = re.sub(
-            r"<pre\\b[^>]*>.*?</pre>",
+            r"<pre\b[^>]*>.*?</pre>",
             "",
             result,
             flags=re.IGNORECASE | re.DOTALL,
