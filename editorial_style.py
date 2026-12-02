@@ -95,7 +95,7 @@ def _editorial_text(value: str) -> str:
     # Remove only the recurring lab greeting; preserve ordinary greetings in examples
     # and all code/preformatted content (the HTML parser skips code nodes).
     text = re.sub(
-        r"안녕하세요\s*[,，!！.。]?\s*[‘'“\\"]?\s*S급\s*로봇\s*연구소\s*[’'”\\"]?\s*입니다\s*[.!。]?",
+        r"""안녕하세요\s*[,，!！.。]?\s*[‘'“"]?\s*S급\s*로봇\s*연구소\s*[’'”"]?\s*입니다\s*[.!。]?""",
         "",
         text,
     )
