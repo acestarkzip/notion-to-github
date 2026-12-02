@@ -184,7 +184,7 @@ def normalize_site_favicon_links(page, page_id="unknown"):
                 for token in rel_value.split()
             ):
                 icon_rel_values.append(rel_value.lower())
-    if sorted(icon_rel_values) != ["apple-touch-icon", "icon"]:
+    if sorted(icon_rel_values) != ["apple-touch-icon", "icon", "icon"]:
         raise RuntimeError(
             f"Unexpected favicon declarations for {page_id}: {icon_rel_values!r}"
         )
