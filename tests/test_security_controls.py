@@ -81,16 +81,16 @@ class SecurityControlTests(unittest.TestCase):
             private_digest = git_blob_sha1_from_file(private_a)
             old_markdown = root / "2026" / "11" / "old-title.md"
             duplicate_markdown = root / "2026" / "11" / "duplicate-title.md"
-            ordinary_ref = '<p class="notion-image"><img src="./old-title_assets/02_ordinary.png"></p>\\n'
+            ordinary_ref = '<p class="notion-image"><img src="./old-title_assets/02_ordinary.png"></p>\n'
             old_markdown.write_text(
-                '# Old post\\n\\n'
-                '<p class="notion-image"><img src="./old-title_assets/01_private.png"></p>\\n'
+                '# Old post\n\n'
+                '<p class="notion-image"><img src="./old-title_assets/01_private.png"></p>\n'
                 + ordinary_ref,
                 encoding="utf-8",
             )
             duplicate_markdown.write_text(
-                '# Duplicate post\\n\\n'
-                '[![private](./duplicate-title_assets/01_private.png)](source.png)\\n',
+                '# Duplicate post\n\n'
+                '[![private](./duplicate-title_assets/01_private.png)](source.png)\n',
                 encoding="utf-8",
             )
 
