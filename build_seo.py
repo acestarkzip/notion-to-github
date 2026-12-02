@@ -1893,6 +1893,35 @@ def rewrite_local_links(
     return "".join(parser.out)
 
 
+def strip_static_article_markdown_runtime(page_html: str) -> str:
+    """Remove Markdown libraries from pre-rendered article pages.
+
+    The generated SEO pages already contain sanitized static article HTML and do
+    not load post.js. Keep these dependencies in post.html for its legacy
+    query-string fallback, but do not request them on generated static pages.
+    """
+    for package, entrypoint in (
+        ("marked", "lib/marked.umd.js"),
+        ("dompurify", "dist/purify.min.js"),
+    ):
+        pattern = re.compile(
+            rf'^[ \\t]*<script\\b'
+            rf'(?=[^>]*\\bsrc=["\\']https://cdn\\.jsdelivr\\.net/npm/{package}_[^"\\']*["\\'])'
+            rf'(?=[^>]*\\bdefer\\b)[^>]*>\\s*</script>[ \\t]*(?:\\r?\\n|$)',
+            flags=re.IGNORECASE | re.MULTILINE,
+        )
+        # Older CDN URLs use @version rather than an underscore; match the
+        # package name and pinned version without touching other scripts.
+        pattern = re.compile(
+            rf'^[ \\t]*<script\\b'
+            rf'(?=[^>]*\\bsrc=["\\']https://cdn\\.jsdelivr\\.net/npm/{package}@[^"\\']*/{re.escape(entrypoint)}["\\'])'
+            rf'(?=[^>]*\\bdefer\\b)[^>]*>\\s*</script>[ \\t]*(?:\\r?\\n|$)',
+            flags=re.IGNORECASE | re.MULTILINE,
+        )
+        page_html = pattern.sub("", page_html)
+    return page_html
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--site-dir", default="pages-site")
@@ -2098,6 +2127,7 @@ def main():
         loading = '<div class="loading-state"><span class="loading-ring" aria-hidden="true"></span><span>Markdown을 불러오는 중입니다...</span></div>'
         page = page.replace(loading, body)
         page = page.replace('<script src="/js/post.js" defer></script>', "")
+        page = strip_static_article_markdown_runtime(page)
 
         out = root / "posts" / slug / "index.html"
         out.parent.mkdir(parents=True, exist_ok=True)
