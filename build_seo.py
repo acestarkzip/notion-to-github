@@ -1896,31 +1896,22 @@ def rewrite_local_links(
 def strip_static_article_markdown_runtime(page_html: str) -> str:
     """Remove Markdown libraries from pre-rendered article pages.
 
-    The generated SEO pages already contain sanitized static article HTML and do
+    Generated SEO pages already contain sanitized static article HTML and do
     not load post.js. Keep these dependencies in post.html for its legacy
     query-string fallback, but do not request them on generated static pages.
     """
-    for package, entrypoint in (
-        ("marked", "lib/marked.umd.js"),
-        ("dompurify", "dist/purify.min.js"),
-    ):
+    unused_scripts = (
+        "https://cdn.jsdelivr.net/npm/marked@18.4.0/lib/marked.umd.js",
+        "https://cdn.jsdelivr.net/npm/dompurify@3.5.0/dist/purify.min.js",
+    )
+    for source in unused_scripts:
         pattern = re.compile(
-            rf'^[ \\t]*<script\\b'
-            rf'(?=[^>]*\\bsrc=["\\']https://cdn\\.jsdelivr\\.net/npm/{package}_[^"\\']*["\\'])'
-            rf'(?=[^>]*\\bdefer\\b)[^>]*>\\s*</script>[ \\t]*(?:\\r?\\n|$)',
-            flags=re.IGNORECASE | re.MULTILINE,
-        )
-        # Older CDN URLs use @version rather than an underscore; match the
-        # package name and pinned version without touching other scripts.
-        pattern = re.compile(
-            rf'^[ \\t]*<script\\b'
-            rf'(?=[^>]*\\bsrc=["\\']https://cdn\\.jsdelivr\\.net/npm/{package}@[^"\\']*/{re.escape(entrypoint)}["\\'])'
-            rf'(?=[^>]*\\bdefer\\b)[^>]*>\\s*</script>[ \\t]*(?:\\r?\\n|$)',
+            r'^[ \\t]*<script\\s+src="' + re.escape(source)
+            + r'"\\s+defer></script>[ \\t]*(?:\\r?\\n|$)',
             flags=re.IGNORECASE | re.MULTILINE,
         )
         page_html = pattern.sub("", page_html)
     return page_html
-
 
 def main():
     ap = argparse.ArgumentParser()
