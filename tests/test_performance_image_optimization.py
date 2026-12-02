@@ -1,0 +1,97 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+from build_seo import (
+    optimize_article_image,
+    optimize_site_brand_assets,
+    rewrite_local_links,
+)
+
+
+class ResponsiveArticleImageTests(unittest.TestCase):
+    def test_article_images_get_responsive_srcset_and_sizes(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            asset_dir = root / "TIL" / "sample_assets"
+            asset_dir.mkdir(parents=True)
+            source = asset_dir / "sample.jpg"
+            Image.effect_noise((1600, 900), 95).convert("RGB").save(
+                source,
+                format="JPEG",
+                quality=96,
+            )
+
+            optimized = optimize_article_image(
+                root,
+                "TIL/sample_assets/sample.jpg",
+                "responsive-test",
+                1,
+                article_title="Responsive image test",
+            )
+
+            self.assertIsNotNone(optimized)
+            self.assertIn("srcset", optimized)
+            self.assertIn("sizes", optimized)
+            self.assertIn("480w", optimized["srcset"])
+            self.assertIn("960w", optimized["srcset"])
+            self.assertIn("1440w", optimized["srcset"])
+
+            markdown_path = root / "TIL" / "responsive-test.md"
+            rewritten = rewrite_local_links(
+                '<p><img src="sample_assets/sample.jpg" alt="Test image"></p>',
+                markdown_path,
+                root,
+                {},
+                post_slug="responsive-test",
+                article_title="Responsive image test",
+            )
+            self.assertIn('srcset="https://www.sssrobotics.com/images/articles/', rewritten)
+            self.assertIn('sizes="(max-width: 800px) calc(100vw - 40px), 760px"', rewritten)
+            self.assertIn('fetchpriority="high"', rewritten)
+
+            variant_widths = []
+            for item in optimized["srcset"].split(","):
+                url = item.strip().split()[0]
+                relative = url.replace("https://www.sssrobotics.com/", "")
+                with Image.open(root / relative) as image:
+                    variant_widths.append(image.width)
+            self.assertEqual(variant_widths, sorted(variant_widths))
+
+    def test_brand_assets_are_generated_without_overwriting_sources(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            images = root / "images"
+            images.mkdir(parents=True)
+
+            banner = Image.effect_noise((1600, 330), 70).convert("RGB")
+            banner.save(images / "sssrobotics_youtube_banner_trimmed.png", optimize=True)
+            banner.save(images / "sssrobotics_github_banner_trimmed.png", optimize=True)
+
+            logo = Image.new("RGBA", (512, 512), (118, 185, 0, 255))
+            logo.save(images / "sss-robotics-logo.png", optimize=True)
+
+            favicon = Image.new("RGBA", (512, 512), (8, 11, 9, 255))
+            favicon.save(root / "favicon.png", optimize=True)
+
+            results = optimize_site_brand_assets(root)
+
+            self.assertIn("images/optimized/sssrobotics_youtube_banner-640.webp", results)
+            self.assertIn("images/optimized/sssrobotics_youtube_banner-1280.webp", results)
+            self.assertTrue((images / "optimized" / "sss-robotics-logo.webp").is_file())
+            self.assertTrue((root / "favicon-64.png").is_file())
+            self.assertTrue((root / "apple-touch-icon.png").is_file())
+            self.assertTrue((root / "favicon.ico").is_file())
+
+            self.assertTrue((images / "sss-robotics-logo.png").is_file())
+            self.assertTrue((root / "favicon.png").is_file())
+            with Image.open(root / "favicon-64.png") as icon:
+                self.assertEqual(icon.size, (64, 64))
+            with Image.open(root / "apple-touch-icon.png") as icon:
+                self.assertEqual(icon.size, (180, 180))
+
+
+if __name__ == "__main__":
+    unittest.main()
