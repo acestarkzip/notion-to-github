@@ -33,12 +33,12 @@ class PublicEditorialStyleTests(unittest.TestCase):
         self.assertNotIn("S급 로봇 연구소(SSS Robotics)입니다.", result)
         self.assertNotIn("notion-callout-icon", result)
         visible_text = re.sub(
-            r"<(?:pre|code)\\b[^>]*>.*?</(?:pre|code)>",
+            r"<(?:pre|code)\b[^>]*>.*?</(?:pre|code)>",
             "",
             result,
             flags=re.IGNORECASE | re.DOTALL,
         )
-        visible_text = re.sub(r"""\\balt\\s*=\\s*["'][^"']*["']""", "", visible_text)
+        visible_text = re.sub(r"""\balt\s*=\s*["'][^"']*["']""", "", visible_text)
         self.assertNotIn("📚", visible_text)
         self.assertNotIn("📕", visible_text)
         self.assertIn("주요 내용", result)
