@@ -497,13 +497,28 @@ def write_legacy_article_redirect(site_root, page_id, slug, title):
     return True
 
 
+def resolve_site_page_file(site_root, public_path):
+    """Resolve a public URL path to its physical file in the GitHub Pages checkout.
+
+    Directory-style URLs (for example /en/articles/example/) map to index.html.
+    Explicit file paths such as /sitemap.xml or /about.html remain unchanged.
+    """
+    raw_path = str(public_path or "").split("?", 1)[0].split("#", 1)[0].strip()
+    if not raw_path:
+        raise ValueError("Cannot resolve an empty public site path")
+    relative = Path(raw_path.lstrip("/"))
+    if raw_path.endswith("/") or not relative.suffix:
+        relative = relative / "index.html"
+    return Path(site_root) / relative
+
+
 def update_english_article_hreflang(site_root, slug_by_id):
     """Keep each manually published English article paired with its Korean slug."""
     link_pattern = re.compile(r"<link\b[^>]*>", re.I)
     anchor_pattern = re.compile(r"<a\b[^>]*>", re.I)
     changed = 0
     for page_id, english_path in ENGLISH_ARTICLE_PATHS.items():
-        page_path = Path(site_root) / english_path.lstrip("/")
+        page_path = resolve_site_page_file(site_root, english_path)
         if not page_path.is_file():
             raise RuntimeError(f"Missing English article paired with Korean post {page_id}: {page_path}")
         korean_slug = slug_by_id.get(page_id)
@@ -1574,7 +1589,7 @@ def main():
 
     english_archive_entries = []
     for page_id, english_path in ENGLISH_ARTICLE_PATHS.items():
-        english_page = root / english_path.lstrip("/")
+        english_page = resolve_site_page_file(root, english_path)
         if not english_page.is_file():
             continue
         english_text = english_page.read_text(encoding="utf-8")
