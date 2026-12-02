@@ -1041,9 +1041,9 @@ def update_blog_archive_html(site_root, posts):
         raise RuntimeError("blog.html static archive markers are reversed")
 
     archive_html = render_static_archive_html(posts)
-    updated = content[:start] + "\\n        " + archive_html + "\\n        " + content[end:]
+    updated = content[:start] + "\n        " + archive_html + "\n        " + content[end:]
     updated = update_archive_static_post_count_html(updated, len(posts))
-    blog_path.write_text(updated, encoding="utf-8", newline="\\n")
+    blog_path.write_text(updated, encoding="utf-8", newline="\n")
     print(f"[SEO] wrote {len(posts)} crawlable article links and static count to blog.html")
 
 
