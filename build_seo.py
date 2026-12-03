@@ -29,18 +29,18 @@ DEFAULT_DESCRIPTION = "NVIDIA Isaac Sim, OpenUSD, ROS 2 기반 로봇 시뮬레�
 # English editions are published as static pages in the Pages repository.
 # Keep this map in sync with the reciprocal hreflang links and sitemap entries.
 ENGLISH_ARTICLE_PATHS = {
-    "422d9e129df780f584bae0693319b79e": "/en/articles/isaac-sim-03-sensors-ros2/",
-    "424d9e129df780df8a5def6ac34ae47f": "/en/articles/isaac-sim-04-urdf-carter-import/",
-    "425d9e129df780aa8acae3b613c184fa": "/en/articles/isaac-sim-05-openusd-robot-assets-ik/",
-    "420d9e129df780a9bd2dd0d943ef5000": "/en/articles/openusd-01-physical-ai-omniverse/",
-    "420d9e129df78066b41fe79f70458698": "/en/articles/openusd-02-stage-scene-graph/",
+    "422d9e129df780f584bae0693319b79e": "/en/archive/isaac-sim-03-sensors-ros2/",
+    "424d9e129df780df8a5def6ac34ae47f": "/en/archive/isaac-sim-04-urdf-carter-import/",
+    "425d9e129df780aa8acae3b613c184fa": "/en/archive/isaac-sim-05-openusd-robot-assets-ik/",
+    "420d9e129df780a9bd2dd0d943ef5000": "/en/archive/openusd-01-physical-ai-omniverse/",
+    "420d9e129df78066b41fe79f70458698": "/en/archive/openusd-02-stage-scene-graph/",
 }
 ENGLISH_STATIC_PATHS = [
     "/en/",
-    "/en/articles/",
+    "/en/archive/",
     *ENGLISH_ARTICLE_PATHS.values(),
 ]
-KOREAN_STATIC_PATHS = ["/", "/blog.html"]
+KOREAN_STATIC_PATHS = ["/", "/archive/"]
 KOREAN_RELEASE_DATE = "2026-12-01"
 
 ENGLISH_RELEASE_DATE = "2026-12-01"
@@ -449,14 +449,14 @@ def load_or_create_article_slugs(site_root, posts):
 def is_generated_legacy_article_page(old_text, old_id):
     if LEGACY_REDIRECT_MARKER in old_text:
         return True
-    expected_canonical = f"{SITE_URL}/posts/{old_id}/"
+    expected_canonicals = {f"{SITE_URL}/posts/{old_id}/", f"{SITE_URL}/archive/{old_id}/"}
     canonical_match = re.search(
         r"<link\s+rel=[\"']canonical[\"']\s+href=[\"']([^\"']+)[\"']",
         old_text,
         flags=re.I,
     )
     if GENERATED_MARKER in old_text:
-        return bool(canonical_match and canonical_match.group(1) == expected_canonical)
+        return bool(canonical_match and canonical_match.group(1) in expected_canonicals)
     if not re.fullmatch(r"[0-9a-f]{32}", str(old_id or "")):
         return False
     has_blogposting = re.search(r'"@type"\s*:\s*"BlogPosting"', old_text)
@@ -467,7 +467,7 @@ def is_generated_legacy_article_page(old_text, old_id):
     )
     return bool(
         canonical_match
-        and canonical_match.group(1) == expected_canonical
+        and canonical_match.group(1) in expected_canonicals
         and has_blogposting
         and re.search(author_pattern, old_text, flags=re.I)
     )
@@ -493,7 +493,7 @@ def write_legacy_article_redirect(site_root, page_id, slug, title):
         )
         return False
 
-    target = f"{SITE_URL}/posts/{slug}/"
+    target = f"{SITE_URL}/archive/{slug}/"
     title_text = esc(title or "기술 문서")
     script_target = json.dumps(target, ensure_ascii=False).replace("</", "<\\/")
     redirect_html = f"""<!doctype html>
@@ -520,7 +520,7 @@ def write_legacy_article_redirect(site_root, page_id, slug, title):
 def resolve_site_page_file(site_root, public_path):
     """Resolve a public URL path to its physical file in the GitHub Pages checkout.
 
-    Directory-style URLs (for example /en/articles/example/) map to index.html.
+    Directory-style URLs (for example /en/archive/example/) map to index.html.
     Explicit file paths such as /sitemap.xml or /about.html remain unchanged.
     """
     raw_path = str(public_path or "").split("?", 1)[0].split("#", 1)[0].strip()
@@ -545,7 +545,7 @@ def update_english_article_hreflang(site_root, slug_by_id):
         if not korean_slug:
             # Keep the existing bilingual page intact if its Korean edition is not active.
             continue
-        korean_url = f"{SITE_URL}/posts/{korean_slug}/"
+        korean_url = f"{SITE_URL}/archive/{korean_slug}/"
         content = page_path.read_text(encoding="utf-8")
         replacements = {"hreflang": 0, "switch": 0}
 
@@ -663,7 +663,7 @@ def validate_blogposting_page(page_text, canonical=None, english_url=None):
         )
         if not expected_ko:
             raise RuntimeError("English article is missing its reciprocal Korean hreflang link")
-        if SITE_URL + "/posts/" not in expected_ko.group(1):
+        if SITE_URL + "/archive/" not in expected_ko.group(1):
             raise RuntimeError("English article Korean hreflang does not point to the Korean article path")
     return article
 
@@ -934,7 +934,7 @@ def render_related_posts_html(source_post, candidates):
         memo = esc(trim_description(post.get("memo") or "", max_chars=110))
         date_value = esc(str(post.get("date") or ""))
         cards.append(
-            '<a class="related-post-card" href="/posts/' + page_id + '/">'
+            '<a class="related-post-card" href="/archive/' + page_id + '/">'
             '<span class="related-post-date">' + date_value + '</span>'
             '<span class="related-post-title">' + title + '</span>'
             + ('<span class="related-post-summary">' + memo + '</span>' if memo else "")
@@ -992,7 +992,7 @@ def render_static_archive_html(posts, total_count=None):
         )
         number = str(total - index).zfill(2)
         items.append(
-            '<a class="post-item" href="/posts/' + page_id + '/" aria-label="' + aria_label + '">'
+            '<a class="post-item" href="/archive/' + page_id + '/" aria-label="' + aria_label + '">'
             '<span class="post-number">' + number + '</span>'
             '<time class="post-date" datetime="' + safe_date + '">' + safe_date.replace("-", ".") + '</time>'
             '<span class="post-main">'
@@ -1019,34 +1019,34 @@ def update_archive_static_post_count_html(page_html: str, total_count: int) -> s
         count=1,
     )
     if replaced != 1:
-        raise RuntimeError("blog.html must contain exactly one #post-count strong element")
+        raise RuntimeError("archive/index.html must contain exactly one #post-count strong element")
     return updated
 
 
-def update_blog_archive_html(site_root, posts):
+def update_archive_page_html(site_root, posts):
     """Replace the marked archive with static article links and a static count."""
-    blog_path = Path(site_root) / "blog.html"
-    if not blog_path.is_file():
-        print("[WARN] blog.html not found; static archive links were not written")
+    archive_path = Path(site_root) / "archive" / "index.html"
+    if not archive_path.is_file():
+        print("[WARN] archive/index.html not found; static archive links were not written")
         return
 
-    content = blog_path.read_text(encoding="utf-8")
+    content = archive_path.read_text(encoding="utf-8")
     start_marker = "<!-- SSS_STATIC_ARCHIVE_START -->"
     end_marker = "<!-- SSS_STATIC_ARCHIVE_END -->"
     if content.count(start_marker) != 1 or content.count(end_marker) != 1:
         raise RuntimeError(
-            "blog.html must contain exactly one SSS_STATIC_ARCHIVE_START/END marker pair"
+            "archive/index.html must contain exactly one SSS_STATIC_ARCHIVE_START/END marker pair"
         )
     start = content.index(start_marker) + len(start_marker)
     end = content.index(end_marker)
     if end < start:
-        raise RuntimeError("blog.html static archive markers are reversed")
+        raise RuntimeError("archive/index.html static archive markers are reversed")
 
     archive_html = render_static_archive_html(posts)
     updated = content[:start] + "\n        " + archive_html + "\n        " + content[end:]
     updated = update_archive_static_post_count_html(updated, len(posts))
-    blog_path.write_text(updated, encoding="utf-8", newline="\n")
-    print(f"[SEO] wrote {len(posts)} crawlable article links and static count to blog.html")
+    archive_path.write_text(updated, encoding="utf-8", newline="\n")
+    print(f"[SEO] wrote {len(posts)} crawlable article links and static count to archive/index.html")
 
 
 
@@ -1644,7 +1644,7 @@ def build_breadcrumb_jsonld(title, canonical):
                 "@type": "ListItem",
                 "position": 2,
                 "name": "기술 아카이브",
-                "item": SITE_URL + "/blog.html",
+                "item": SITE_URL + "/archive/",
             },
             {
                 "@type": "ListItem",
@@ -1818,7 +1818,7 @@ def rewrite_local_links(
                     target_page_slug = (post_id_by_path or {}).get(resolved.lower())
 
                 if target_page_slug:
-                    value = f"/posts/{target_page_slug}/"
+                    value = f"/archive/{target_page_slug}/"
                 elif tag_lower == "img" and key_lower == "src" and resolved.startswith("TIL/"):
                     prepared_image = self.optimized_asset(resolved)
                     if prepared_image:
@@ -2066,7 +2066,7 @@ def defer_web_font_stylesheets(page_html: str) -> str:
 
 def defer_web_fonts_on_static_site_pages(site_root):
     """Apply post-paint web-font loading to the Korean archive and English static pages."""
-    public_paths = ["/blog.html", *ENGLISH_STATIC_PATHS]
+    public_paths = ["/archive/", *ENGLISH_STATIC_PATHS]
     optimized = 0
     for public_path in public_paths:
         page_path = resolve_site_page_file(site_root, public_path)
@@ -2163,7 +2163,7 @@ def main():
     # Expose the stable path in the public index so the browser-side archive
     # renderer uses exactly the same URL as the static HTML and RSS generator.
     index_path.write_text(json.dumps(index, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    urls = {SITE_URL + "/", SITE_URL + "/blog.html"}
+    urls = {SITE_URL + "/", SITE_URL + "/archive/"}
     urls.update(SITE_URL + path for path in ENGLISH_STATIC_PATHS)
     generated = 0
     rss_content_by_id = {}
@@ -2236,7 +2236,7 @@ def main():
             )
 
         slug = article_slug(post)
-        canonical = f"{SITE_URL}/posts/{slug}/"
+        canonical = f"{SITE_URL}/archive/{slug}/"
         page = template
         # The post.html template uses a lowercase doctype. Match HTML doctype
         # case-insensitively so the generated-page marker is always inserted.
@@ -2352,7 +2352,7 @@ def main():
         page = defer_static_article_main_script(page)
         page = defer_web_font_stylesheets(page)
 
-        out = root / "posts" / slug / "index.html"
+        out = root / "archive" / slug / "index.html"
         out.parent.mkdir(parents=True, exist_ok=True)
         # Fail the build rather than publishing an article whose TOC has dangling links.
         if toc_link_count != anchor_count:
@@ -2412,20 +2412,20 @@ def main():
                 print(f"[SEO] removed stale generated page: {old_folder}")
 
     english_pairs_updated = update_english_article_hreflang(root, slug_by_id)
-    update_blog_archive_html(root, available_posts)
+    update_archive_page_html(root, available_posts)
     update_home_latest_posts_html(root, available_posts)
 
     korean_archive_entries = [
         {
             "title": str(post.get("title") or "기술 문서"),
-            "url": f"{SITE_URL}/posts/{article_slug(post)}/",
+            "url": f"{SITE_URL}/archive/{article_slug(post)}/",
         }
         for post in available_posts
     ]
     update_archive_collection_jsonld(
         root,
-        "blog.html",
-        SITE_URL + "/blog.html",
+        "archive/index.html",
+        SITE_URL + "/archive/",
         "로봇 시뮬레이션 기술 아카이브 | S급 로봇 연구소",
         DEFAULT_DESCRIPTION,
         "ko-KR",
@@ -2457,9 +2457,9 @@ def main():
         )
     update_archive_collection_jsonld(
         root,
-        "en/articles/index.html",
-        SITE_URL + "/en/articles/",
-        "Technical Library | SSS Robotics",
+        "en/archive/index.html",
+        SITE_URL + "/en/archive/",
+        "Technical Archive | SSS Robotics",
         "Technical documentation and implementation case studies on Isaac Sim, OpenUSD, ROS 2, and Physical AI robotics.",
         "en",
         english_archive_entries,
@@ -2482,7 +2482,7 @@ def main():
         try:
             page_id = safe_slug(post.get("notion_page_id"))
             slug = article_slug(post)
-            lastmods[f"{SITE_URL}/posts/{slug}/"] = normalize_iso_datetime(
+            lastmods[f"{SITE_URL}/archive/{slug}/"] = normalize_iso_datetime(
                 post.get("last_edited_time"), str(post.get("date", ""))
             )[:10]
         except (ValueError, TypeError):
@@ -2517,8 +2517,8 @@ def main():
     ET.register_namespace("atom", ATOM_NS)
     rss = ET.Element("rss", {"version": "2.0"})
     channel = ET.SubElement(rss, "channel")
-    ET.SubElement(channel, "title").text = f"{BRAND} 기술 블로그"
-    ET.SubElement(channel, "link").text = f"{SITE_URL}/blog.html"
+    ET.SubElement(channel, "title").text = f"{BRAND} 기술 아카이브"
+    ET.SubElement(channel, "link").text = f"{SITE_URL}/archive/"
     ET.SubElement(channel, "description").text = DEFAULT_DESCRIPTION
     ET.SubElement(channel, "language").text = "ko-KR"
     ET.SubElement(channel, f"{{{ATOM_NS}}}link", {
@@ -2537,7 +2537,7 @@ def main():
         if not content:
             print(f"[WARN] RSS skips post without generated static page: {page_id}")
             continue
-        dated_posts.append((post_date, post, f"{SITE_URL}/posts/{slug}/", content))
+        dated_posts.append((post_date, post, f"{SITE_URL}/archive/{slug}/", content))
     dated_posts.sort(key=lambda item: (item[0], item[2]), reverse=True)
     for post_date, post, link, content in dated_posts:
         item = ET.SubElement(channel, "item")
@@ -2561,7 +2561,7 @@ def main():
     sitemap_locs = [node.text for node in sitemap_check.findall("sm:url/sm:loc", ns)]
     if len(sitemap_locs) != len(set(sitemap_locs)):
         raise RuntimeError("Duplicate URL detected in sitemap.xml")
-    expected_post_urls = {f"{SITE_URL}/posts/{article_slug(p)}/" for p in index["posts"]}
+    expected_post_urls = {f"{SITE_URL}/archive/{article_slug(p)}/" for p in index["posts"]}
     missing_urls = expected_post_urls.difference(sitemap_locs)
     if missing_urls:
         raise RuntimeError("Sitemap is missing active post URLs: " + ", ".join(sorted(missing_urls)))

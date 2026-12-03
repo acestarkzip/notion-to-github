@@ -36,7 +36,7 @@ class TestIndexNowCanonicalSlugURLs(unittest.TestCase):
         mapping = indexnow_submit.load_markdown_to_url_map(self.repo)
         self.assertEqual(
             mapping["til/robotics/isaac-sim-03.md"],
-            f"{indexnow_submit.SITE_URL}/posts/{self.slug}/",
+            f"{indexnow_submit.SITE_URL}/archive/{self.slug}/",
         )
 
     def test_legacy_and_new_article_paths_deduplicate_to_canonical_slug(self):
@@ -50,10 +50,10 @@ class TestIndexNowCanonicalSlugURLs(unittest.TestCase):
         )
         self.assertEqual(
             urls,
-            [f"{indexnow_submit.SITE_URL}/posts/{self.slug}/"],
+            [f"{indexnow_submit.SITE_URL}/archive/{self.slug}/"],
         )
         self.assertNotIn(
-            f"{indexnow_submit.SITE_URL}/posts/{self.page_id}/", urls
+            f"{indexnow_submit.SITE_URL}/archive/{self.page_id}/", urls
         )
 
     def test_unmapped_removed_legacy_url_is_still_notified(self):
@@ -62,7 +62,7 @@ class TestIndexNowCanonicalSlugURLs(unittest.TestCase):
             self.repo, [f"posts/{deleted_page_id}/index.html"]
         )
         self.assertEqual(
-            urls, [f"{indexnow_submit.SITE_URL}/posts/{deleted_page_id}/"]
+            urls, [f"{indexnow_submit.SITE_URL}/archive/{deleted_page_id}/"]
         )
 
     def test_slug_is_used_only_when_it_is_a_valid_url_segment(self):
@@ -75,7 +75,7 @@ class TestIndexNowCanonicalSlugURLs(unittest.TestCase):
 
         self.assertEqual(
             mapping["til/robotics/isaac-sim-03.md"],
-            f"{indexnow_submit.SITE_URL}/posts/{self.page_id}/",
+            f"{indexnow_submit.SITE_URL}/archive/{self.page_id}/",
         )
 
 

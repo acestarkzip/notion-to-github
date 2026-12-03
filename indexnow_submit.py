@@ -81,10 +81,10 @@ def load_post_url_maps(repo: Path) -> tuple[dict[str, str], dict[str, str]]:
         seo_slug = str(post.get("seo_slug") or "").strip().lower()
 
         if re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", seo_slug):
-            canonical_url = f"{SITE_URL}/posts/{seo_slug}/"
+            canonical_url = f"{SITE_URL}/archive/{seo_slug}/"
         elif re.fullmatch(r"[0-9a-f]{32}", page_id):
             # Backward compatibility for an index created before readable slugs.
-            canonical_url = f"{SITE_URL}/posts/{page_id}/"
+            canonical_url = f"{SITE_URL}/archive/{page_id}/"
         else:
             continue
 
@@ -113,26 +113,26 @@ def urls_for_changed_paths(repo: Path, paths: list[str]) -> list[str]:
             urls.add(f"{SITE_URL}/")
             continue
 
-        if path == "blog.html":
-            urls.add(f"{SITE_URL}/blog.html")
+        if path in {"blog.html", "archive/index.html"}:
+            urls.add(f"{SITE_URL}/archive/")
             continue
 
         if path == "en/index.html":
             urls.add(f"{SITE_URL}/en/")
             continue
 
-        if path == "en/articles/index.html":
-            urls.add(f"{SITE_URL}/en/articles/")
+        if path in {"en/articles/index.html", "en/archive/index.html"}:
+            urls.add(f"{SITE_URL}/en/archive/")
             continue
 
         english_article_match = re.fullmatch(
-            r"en/articles/([a-z0-9][a-z0-9-]*)/index\.html", path, re.IGNORECASE
+            r"(?:en/articles|en/archive)/([a-z0-9][a-z0-9-]*)/index\.html", path, re.IGNORECASE
         )
         if english_article_match:
-            urls.add(f"{SITE_URL}/en/articles/{english_article_match.group(1)}/")
+            urls.add(f"{SITE_URL}/en/archive/{english_article_match.group(1)}/")
             continue
 
-        post_match = re.fullmatch(r"posts/([^/]+)/index\.html", path, re.IGNORECASE)
+        post_match = re.fullmatch(r"(?:posts|archive)/([^/]+)/index\.html", path, re.IGNORECASE)
         if post_match:
             segment = post_match.group(1).lower()
             if re.fullmatch(r"[0-9a-f]{32}", segment):
@@ -143,9 +143,9 @@ def urls_for_changed_paths(repo: Path, paths: list[str]) -> list[str]:
                     urls.add(mapped)
                 else:
                     # Retain notifications for genuinely removed legacy pages.
-                    urls.add(f"{SITE_URL}/posts/{segment}/")
+                    urls.add(f"{SITE_URL}/archive/{segment}/")
             elif re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", segment):
-                urls.add(f"{SITE_URL}/posts/{segment}/")
+                urls.add(f"{SITE_URL}/archive/{segment}/")
             continue
 
         if path.lower().startswith("til/") and path.lower().endswith(".md"):

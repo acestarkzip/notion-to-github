@@ -91,8 +91,8 @@ class TestReadableArticleSlugMigration(unittest.TestCase):
 
         self.assertTrue(changed)
         self.assertIn(build_seo.LEGACY_REDIRECT_MARKER, redirect_html)
-        self.assertIn('http-equiv="refresh" content="0; url=https://www.sssrobotics.com/posts/isaac-sim-03-camera-sensor-ros2/"', redirect_html)
-        self.assertIn('rel="canonical" href="https://www.sssrobotics.com/posts/isaac-sim-03-camera-sensor-ros2/"', redirect_html)
+        self.assertIn('http-equiv="refresh" content="0; url=https://www.sssrobotics.com/archive/isaac-sim-03-camera-sensor-ros2/"', redirect_html)
+        self.assertIn('rel="canonical" href="https://www.sssrobotics.com/archive/isaac-sim-03-camera-sensor-ros2/"', redirect_html)
         self.assertNotIn('"@type":"BlogPosting"', redirect_html)
 
     def test_directory_style_english_url_resolves_to_index_html(self):
@@ -108,7 +108,7 @@ class TestReadableArticleSlugMigration(unittest.TestCase):
             expected.write_text("<html></html>", encoding="utf-8")
 
             resolved = build_seo.resolve_site_page_file(
-                temp_dir, "/en/articles/isaac-sim-03-sensors-ros2/"
+                temp_dir, "/en/archive/isaac-sim-03-sensors-ros2/"
             )
 
             self.assertEqual(resolved, expected)
@@ -125,7 +125,7 @@ class TestReadableArticleSlugMigration(unittest.TestCase):
             self.assertTrue(resolved.is_file())
 
     def test_article_jsonld_validation_requires_complete_blogposting(self):
-        canonical = "https://www.sssrobotics.com/posts/isaac-sim-03-camera-lidar-ros2/"
+        canonical = "https://www.sssrobotics.com/archive/isaac-sim-03-camera-lidar-ros2/"
         article = {
             "@context": "https://schema.org",
             "@type": "BlogPosting",
@@ -246,12 +246,12 @@ class TestOptimizedImagesAndHomepageStaticPosts(unittest.TestCase):
         self.assertIn('<strong id="post-count">7</strong>', output)
         self.assertIn('id="post-list" aria-busy="false"', output)
         self.assertEqual(output.count('class="post-item"'), 5)
-        self.assertIn('href="/posts/isaac-sim-07-robot-engineering/"', output)
-        self.assertIn('href="/posts/isaac-sim-03-robot-engineering/"', output)
-        self.assertNotIn('href="/posts/isaac-sim-02-robot-engineering/"', output)
+        self.assertIn('href="/archive/isaac-sim-07-robot-engineering/"', output)
+        self.assertIn('href="/archive/isaac-sim-03-robot-engineering/"', output)
+        self.assertNotIn('href="/archive/isaac-sim-02-robot-engineering/"', output)
         self.assertLess(
-            output.index('href="/posts/isaac-sim-07-robot-engineering/"'),
-            output.index('href="/posts/isaac-sim-06-robot-engineering/"'),
+            output.index('href="/archive/isaac-sim-07-robot-engineering/"'),
+            output.index('href="/archive/isaac-sim-06-robot-engineering/"'),
         )
 
 
