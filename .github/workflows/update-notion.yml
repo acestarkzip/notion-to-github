@@ -11,6 +11,7 @@ on:
       - "build_seo.py"
       - "translate_english.py"
       - "tests/test_translate_english.py"
+      - "tests/test_english_archive.py"
       - "editorial_style.py"
       - "privacy_assets.py"
       - "requirements.txt"
