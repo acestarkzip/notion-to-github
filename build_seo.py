@@ -2204,6 +2204,72 @@ def defer_static_article_main_script(page_html: str) -> str:
     return re.sub(r"</body>", lambda match: loader + match.group(0), page_html, count=1, flags=re.IGNORECASE)
 
 
+def defer_static_article_assistant(page_html: str) -> str:
+    """Load the same bilingual floating assistant used by English articles.
+
+    Korean generated articles are pre-rendered and do not need the legacy
+    Markdown runtime. The shared assistant is independent, so load its public
+    config first and then the language-aware assistant bundle after first paint.
+    """
+    marker = "<!-- SSS_ROBOTICS_DEFER_ASSISTANT -->"
+    if marker in page_html or "/js/sss-assistant.js" in page_html:
+        return page_html
+
+    loader = """<!-- SSS_ROBOTICS_DEFER_ASSISTANT -->
+<script>
+(() => {
+  "use strict";
+
+  const scheduleAfterPaint = (callback) => {
+    const raf = window.requestAnimationFrame
+      ? window.requestAnimationFrame.bind(window)
+      : (fn) => window.setTimeout(fn, 16);
+    raf(() => raf(callback));
+  };
+
+  const scheduleIdle = (callback, timeout) => {
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(callback, { timeout });
+    } else {
+      callback();
+    }
+  };
+
+  const addScript = (src, onload) => {
+    const script = document.createElement("script");
+    script.src = src;
+    script.async = true;
+    if (typeof onload === "function") script.addEventListener("load", onload, { once: true });
+    script.addEventListener("error", () => {
+      console.error("SSS Robotics assistant script failed to load:", src);
+    }, { once: true });
+    document.body.appendChild(script);
+  };
+
+  scheduleAfterPaint(() => {
+    window.setTimeout(() => {
+      scheduleIdle(() => {
+        addScript("/js/sss-assistant-config.js?v=20261204-bilingual-v1", () => {
+          addScript("/js/sss-assistant.js?v=20261204-bilingual-v2");
+        });
+      }, 1800);
+    }, 3800);
+  });
+})();
+</script>
+"""
+
+    if "</body>" not in page_html.lower():
+        raise RuntimeError("Generated Korean article page has no closing body tag")
+    return re.sub(
+        r"</body>",
+        lambda match: loader + match.group(0),
+        page_html,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+
+
 def defer_web_font_stylesheets(page_html: str) -> str:
     """Load optional web-font stylesheets only after the page's first paint.
 
@@ -2892,6 +2958,7 @@ def main():
         article_image = image_info["url"] if image_info else default_article_image
         article_image_alt = (image_info.get("alt") if image_info else "") or f"{title} - {BRAND}"
         tags = notion_tag_names(post)
+        article_category_label = archive_category(post)
         published_time = normalize_iso_datetime(date)
         modified_time = normalize_iso_datetime(post.get("last_edited_time"), published_time)
         article_meta_lines = [
@@ -2927,6 +2994,23 @@ def main():
             ])
         article_meta = "\n".join(article_meta_lines)
         page = page.replace(description_tag, description_tag + "\n" + article_meta, 1)
+        category_placeholder = '<span class="category" id="article-category">BLOG</span>'
+        category_replacement = (
+            '<span class="category" id="article-category">'
+            + esc(article_category_label)
+            + '</span>'
+        )
+        if page.count(category_placeholder) != 1:
+            raise RuntimeError("post.html must contain exactly one article category placeholder")
+        page = page.replace(category_placeholder, category_replacement, 1)
+
+        korean_aside_blog = '<span class="aside-label">S급 로봇 연구소 / BLOG</span>'
+        if korean_aside_blog in page:
+            page = page.replace(
+                korean_aside_blog,
+                '<span class="aside-label">S급 로봇 연구소 / ARCHIVE</span>',
+                1,
+            )
         jsonld_script = build_blogposting_jsonld(post, title, desc, canonical, default_article_image, body)
         breadcrumb_jsonld_script = build_breadcrumb_jsonld(title, canonical)
         if "</head>" not in page.lower():
@@ -2967,6 +3051,7 @@ def main():
         page = page.replace('<script src="/js/post.js" defer></script>', "")
         page = strip_static_article_markdown_runtime(page)
         page = defer_static_article_main_script(page)
+        page = defer_static_article_assistant(page)
         page = defer_web_font_stylesheets(page)
 
         out = root / "archive" / slug / "index.html"
