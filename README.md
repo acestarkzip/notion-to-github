@@ -23,6 +23,9 @@ Notion 데이터베이스에 작성한 글을 매일 자동으로 GitHub 리포�
 리포지토리의 `Settings` > `Secrets and variables` > `Actions` > `New repository secret` 클릭:
 - `NOTION_TOKEN`: 위에서 복사한 노션 통합 토큰
 - `NOTION_DATABASE_ID`: 노션 데이터베이스 ID
+- `OPENAI_API_KEY`: Notion 기술 문서를 영어로 자동 번역할 OpenAI API 키 (선택 기능; 미등록 시 한국어 게시 및 배포는 계속됩니다)
+
+영문 자동 번역은 OpenAI Responses API를 사용합니다. 새 문서 또는 한국어 원문이 변경된 문서만 다시 번역하며, 번역 결과는 Pages 저장소의 `.translations/en/` 캐시에 저장합니다. 기존에 수동 번역된 영문 문서 5개는 자동 번역 대상에서 제외하고 원문을 유지합니다.
 
 ### 4. 권한 설정
 `Settings` > `Actions` > `General` > `Workflow permissions` 에서:
