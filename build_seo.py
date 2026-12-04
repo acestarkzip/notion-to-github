@@ -2601,6 +2601,23 @@ def main():
     ET.indent(sitemap_root, space="  ")
     ET.ElementTree(sitemap_root).write(sitemap_path, encoding="utf-8", xml_declaration=True)
 
+    # Prepare RSS entries from the same validated posts used to generate static
+    # article pages. Keep only real Notion dates; never invent publication dates.
+    dated_posts = []
+    for post in available_posts:
+        page_id = safe_slug(post.get("notion_page_id"))
+        content = rss_content_by_id.get(page_id)
+        if not content:
+            continue
+        raw_date = str(post.get("date") or "").strip()
+        try:
+            post_date = date_cls.fromisoformat(raw_date[:10])
+        except (TypeError, ValueError):
+            continue
+        link = f"{SITE_URL}/archive/{article_slug(post)}/"
+        dated_posts.append((post_date, post, link, content))
+    dated_posts.sort(key=lambda item: (item[0], item[2]), reverse=True)
+
     # RSS 2.0 feed: concise summaries and canonical article links only.
     rss = build_rss_feed(dated_posts)
     rss_path = root / "rss.xml"
