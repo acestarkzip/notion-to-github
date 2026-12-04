@@ -673,6 +673,9 @@ jobs:
       # 번역 API 장애는 한국어 배포를 막지 않으며, 이전 성공 캐시는 유지합니다.
       - name: Generate English archive translations
         id: translate-english
+        # Prevent the initial translation backfill from holding up the Korean site deployment.
+        # Successful per-article results are cached and reused by the next scheduled run.
+        timeout-minutes: 45
         continue-on-error: true
         shell: bash
         env:
