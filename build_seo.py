@@ -2257,33 +2257,29 @@ def load_english_translation_cache(site_root, posts):
             print(f"[WARN] incomplete English translation cache for {page_id}; page omitted")
             continue
         translations[page_id] = record
-        if record.get("source_sha256") != "":
-            # A stale cache may be the last successful edition when the API is
-            # temporarily unavailable. Keep it published and log the condition.
-            print(f"[EN] loaded cached translation: {page_id}")
+        print(f"[EN] loaded cached translation: {page_id}")
     return translations
 
 
 def _replace_meta_content(page_html, selector_attribute, selector_value, new_value):
-    selector = re.compile(
-        r"<meta\\b[^>]*>", re.IGNORECASE
-    )
+    """Update the content field of one meta tag selected by name/property."""
+    selector = re.compile(r"<meta\b[^>]*>", re.IGNORECASE)
     escaped_value = esc(new_value)
 
     def replace_tag(match):
         tag = match.group(0)
         if not re.search(
-            rf"\\b{re.escape(selector_attribute)}=[\"']{re.escape(selector_value)}[\"']",
+            rf"\b{re.escape(selector_attribute)}=['\"]{re.escape(selector_value)}['\"]",
             tag,
             re.I,
         ):
             return tag
         return re.sub(
-            r"(\\bcontent\\s*=\\s*)([\"'])[^\\"']*\\2",
-            lambda content_match: content_match.group(1)
-            + content_match.group(2)
-            + escaped_value
-            + content_match.group(2),
+            r'(\bcontent\s*=\s*)(["\'])[^"\']*\2',
+            lambda content_match: (
+                content_match.group(1) + content_match.group(2)
+                + escaped_value + content_match.group(2)
+            ),
             tag,
             count=1,
             flags=re.I,
@@ -2304,12 +2300,12 @@ def render_english_translation_pages(site_root, posts, slug_by_id, translations,
         raise RuntimeError(f"English article template is missing: {donor_path}")
     donor = donor_path.read_text(encoding="utf-8")
     canonical_match = re.search(
-        r'<link\\b[^>]*rel=["\\']canonical["\\'][^>]*href=["\\']([^"\\']+)',
+        r"<link\b[^>]*rel=['\"]canonical['\"][^>]*href=['\"]([^'\"]+)",
         donor,
         re.I,
     )
     ko_match = re.search(
-        r'<link\\b(?=[^>]*rel=["\\']alternate["\\'])(?=[^>]*hreflang=["\\']ko["\\'])[^>]*href=["\\']([^"\\']+)',
+        r"<link\b(?=[^>]*rel=['\"]alternate['\"])(?=[^>]*hreflang=['\"]ko['\"])[^>]*href=['\"]([^'\"]+)",
         donor,
         re.I,
     )
@@ -2348,14 +2344,17 @@ def render_english_translation_pages(site_root, posts, slug_by_id, translations,
         title = str(translation["title"]).strip()
         description = trim_description(translation["description"], 155)
         if not description:
-            description = trim_description(description_from(md_file.read_text(encoding="utf-8"), post.get("memo", "")), 155)
+            description = trim_description(
+                description_from(md_file.read_text(encoding="utf-8"), post.get("memo", "")),
+                155,
+            )
         raw_markdown = str(translation["content_markdown"])
         markdown_html = markdown.markdown(
             protect_standalone_hashtag_rows(raw_markdown),
             extensions=["extra", "sane_lists", "nl2br"],
         )
         markdown_html = re.sub(
-            r"<h1\\b[^>]*>.*?</h1>\\s*", "", markdown_html, count=1, flags=re.I | re.S
+            r"<h1\b[^>]*>.*?</h1>\s*", "", markdown_html, count=1, flags=re.I | re.S
         )
         markdown_html = demote_markdown_headings(markdown_html)
         markdown_html, anchor_count, toc_link_count = attach_heading_anchor_ids(markdown_html)
@@ -2372,10 +2371,12 @@ def render_english_translation_pages(site_root, posts, slug_by_id, translations,
             raise RuntimeError(
                 f"English TOC anchor mismatch for {page_id}: links={toc_link_count}, anchors={anchor_count}"
             )
-        if re.search(r"<h1\\b", markdown_html, flags=re.I):
+        if re.search(r"<h1\b", markdown_html, flags=re.I):
             raise RuntimeError(f"Unexpected H1 remains in English body for {page_id}")
 
-        published_time = normalize_iso_datetime(post.get("date")) or normalize_iso_datetime(post.get("created_time"))
+        published_time = normalize_iso_datetime(post.get("date")) or normalize_iso_datetime(
+            post.get("created_time")
+        )
         modified_time = normalize_iso_datetime(post.get("last_edited_time"), published_time)
         if not published_time:
             raise RuntimeError(f"English article has no valid source date: {page_id}")
@@ -2386,11 +2387,11 @@ def render_english_translation_pages(site_root, posts, slug_by_id, translations,
         canonical = SITE_URL + english_path
         korean_url = f"{SITE_URL}/archive/{korean_slug}/"
         article_title = f"{title} | SSS Robotics"
-        pretty_date = datetime.fromisoformat(published_time.replace("Z", "+00:00")).strftime("%b %-d, %Y").upper()
+        pretty_date = datetime.fromisoformat(
+            published_time.replace("Z", "+00:00")
+        ).strftime("%b %-d, %Y").upper()
 
-        page = donor
-        page = page.replace(donor_english_url, canonical)
-        page = page.replace(donor_korean_url, korean_url)
+        page = donor.replace(donor_english_url, canonical).replace(donor_korean_url, korean_url)
         page = re.sub(
             r"<title>.*?</title>",
             f"<title>{esc(article_title)}</title>",
@@ -2399,38 +2400,32 @@ def render_english_translation_pages(site_root, posts, slug_by_id, translations,
             flags=re.I | re.S,
         )
         page = re.sub(
-            r'<link\\b[^>]*rel=["\\']canonical["\\'][^>]*>',
+            r"<link\b[^>]*rel=['\"]canonical['\"][^>]*>",
             f'<link rel="canonical" href="{esc(canonical)}">',
             page,
             count=1,
             flags=re.I,
         )
-        alternates = (
-            f'<link rel="alternate" hreflang="en" href="{esc(canonical)}">\\n'
-            f'  <link rel="alternate" hreflang="ko" href="{esc(korean_url)}">'
-        )
         page = re.sub(
-            r'<link\\b(?=[^>]*rel=["\\']alternate["\\'])[^>]*>',
+            r"<link\b(?=[^>]*rel=['\"]alternate['\"])[^>]*>",
             "",
             page,
             flags=re.I,
         )
+        alternates = (
+            f'<link rel="alternate" hreflang="en" href="{esc(canonical)}">\n'
+            f'  <link rel="alternate" hreflang="ko" href="{esc(korean_url)}">'
+        )
         page = re.sub(
             r'(<link rel="canonical"[^>]*>)',
-            lambda match: match.group(1) + "\\n  " + alternates,
+            lambda match: match.group(1) + "\n  " + alternates,
             page,
             count=1,
             flags=re.I,
         )
 
-        page = re.sub(
-            r'(<meta\\b[^>]*name=["\\']description["\\'][^>]*content=["\\'])[^"\\']*(["\\'][^>]*>)',
-            lambda match: match.group(1) + esc(description) + match.group(2),
-            page,
-            count=1,
-            flags=re.I,
-        )
-        for selector, value in (
+        for selector_attribute, selector_value, value in (
+            ("name", "description", description),
             ("property", "og:title", article_title),
             ("property", "og:description", description),
             ("property", "og:url", canonical),
@@ -2441,15 +2436,9 @@ def render_english_translation_pages(site_root, posts, slug_by_id, translations,
             ("name", "twitter:description", description),
             ("name", "twitter:image", image_url),
         ):
-            page = _replace_meta_content(page, selector, value[0], value[1]) if False else page
-            page = _replace_meta_content(page, selector, value, value)
-        page = re.sub(
-            r'(<meta\\b[^>]*name=["\\']author["\\'][^>]*content=["\\'])[^"\\']*(["\\'][^>]*>)',
-            r'\\1SSS Robotics\\2',
-            page,
-            count=1,
-            flags=re.I,
-        )
+            page = _replace_meta_content(
+                page, selector_attribute, selector_value, value
+            )
 
         blog_schema = {
             "@context": "https://schema.org",
@@ -2480,24 +2469,26 @@ def render_english_translation_pages(site_root, posts, slug_by_id, translations,
         }
         schemas = iter((blog_schema, breadcrumb_schema))
         page = re.sub(
-            r'<script\\b[^>]*type=["\\']application/ld\\+json["\\'][^>]*>.*?</script>',
-            lambda _match: '<script type="application/ld+json">'
-            + json.dumps(next(schemas), ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-            + "</script>",
+            r"<script\b[^>]*type=['\"]application/ld\+json['\"][^>]*>.*?</script>",
+            lambda _match: (
+                '<script type="application/ld+json">'
+                + json.dumps(next(schemas), ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+                + "</script>"
+            ),
             page,
             count=2,
             flags=re.I | re.S,
         )
 
         page = re.sub(
-            r'(<li\\s+aria-current=["\\']page["\\']>).*?(</li>)',
+            r'(<li\s+aria-current=["\']page["\']>).*?(</li>)',
             lambda match: match.group(1) + esc(title) + match.group(2),
             page,
             count=1,
             flags=re.I | re.S,
         )
         page = re.sub(
-            r'(<h1\\s+class=["\\']article-title["\\']>).*?(</h1>)',
+            r'(<h1\s+class=["\']article-title["\']>).*?(</h1>)',
             lambda match: match.group(1) + esc(title) + match.group(2),
             page,
             count=1,
@@ -2511,15 +2502,16 @@ def render_english_translation_pages(site_root, posts, slug_by_id, translations,
             flags=re.I | re.S,
         )
         page = re.sub(
-            r'<time\\b[^>]*>.*?</time>',
+            r"<time\b[^>]*>.*?</time>",
             f'<time datetime="{esc(published_time[:10])}">ENGLISH EDITION · {pretty_date}</time>',
             page,
             count=1,
             flags=re.I | re.S,
         )
+        source_date = str(post.get("date") or published_time[:10])
         page = re.sub(
             r'<p class="article-path">.*?</p>',
-            f'<p class="article-path">Original Korean edition: {esc(str(post.get("date") or published_time[:10]))} · English translation</p>',
+            f'<p class="article-path">Original Korean edition: {esc(source_date)} · English translation</p>',
             page,
             count=1,
             flags=re.I | re.S,
@@ -2531,32 +2523,36 @@ def render_english_translation_pages(site_root, posts, slug_by_id, translations,
             f'<a href="{esc(korean_url)}">Read the Korean edition ↗</a></div>'
         )
         article_pattern = re.compile(
-            r'(<article\\s+class=["\\']markdown-body en-markdown["\\']>).*?(</article>)',
+            r'(<article\s+class=["\']markdown-body en-markdown["\']>).*?(</article>)',
             re.I | re.S,
         )
         if not article_pattern.search(page):
             raise RuntimeError(f"English article shell has no article body container: {page_id}")
         page = article_pattern.sub(
-            lambda match: match.group(1) + "\\n" + markdown_html + "\\n" + source_note + "\\n" + match.group(2),
+            lambda match: (
+                match.group(1) + "\n" + markdown_html + "\n"
+                + source_note + "\n" + match.group(2)
+            ),
             page,
             count=1,
         )
-        page = page.replace(
-            '<!-- SSS_ROBOTICS_DEFER_WEB_FONTS -->',
-            ENGLISH_TRANSLATION_MARKER + '\\n<!-- SSS_ROBOTICS_DEFER_WEB_FONTS -->',
-            1,
+        page = re.sub(
+            r"<!doctype\s+html\s*>",
+            lambda match: match.group(0) + "\n" + ENGLISH_TRANSLATION_MARKER,
+            page,
+            count=1,
+            flags=re.I,
         )
         validate_blogposting_page(page, canonical=canonical, english_url=canonical)
 
         output_path = resolve_site_page_file(site_root, english_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_text(page, encoding="utf-8", newline="\\n")
+        output_path.write_text(page, encoding="utf-8", newline="\n")
         active_generated_files.add(output_path.resolve())
         generated += 1
         print(f"[EN] generated English article: {english_path}")
 
-    # Remove only pages positively identified as machine-translated output and no
-    # longer represented by an active translation. Hand-written English articles remain.
+    # Remove only generated pages that no longer have an active translation.
     en_archive_root = Path(site_root) / "en" / "archive"
     if en_archive_root.is_dir():
         for old_page in en_archive_root.glob("*/index.html"):
