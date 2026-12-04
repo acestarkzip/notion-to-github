@@ -5,6 +5,7 @@ from pathlib import Path
 from PIL import Image
 
 from build_seo import (
+    build_rss_feed,
     cleanup_unreferenced_article_images,
     optimize_article_image,
     optimize_site_brand_assets,
@@ -18,6 +19,28 @@ from build_seo import (
 
 
 class ResponsiveArticleImageTests(unittest.TestCase):
+    def test_rss_contains_summaries_and_links_without_full_article_html(self):
+        dated_posts = [
+            (
+                __import__("datetime").date(2026, 12, 3),
+                {},
+                "https://www.sssrobotics.com/archive/rss-test/",
+                {
+                    "title": "RSS summary test",
+                    "description": "A short article summary.",
+                    "tags": ["Isaac Sim"],
+                },
+            )
+        ]
+        feed = build_rss_feed(dated_posts)
+        item = feed.find("./channel/item")
+        self.assertIsNotNone(item)
+        self.assertEqual(item.findtext("description"), "A short article summary.")
+        self.assertEqual(item.findtext("link"), "https://www.sssrobotics.com/archive/rss-test/")
+        self.assertEqual(item.findtext("category"), "Isaac Sim")
+        self.assertIsNone(item.find("{http://purl.org/rss/1.0/modules/content/}encoded"))
+
+
     def test_archive_post_count_is_written_to_static_html(self):
         source = '<strong id="post-count">—</strong>'
         updated = update_archive_static_post_count_html(source, 46)
@@ -182,6 +205,9 @@ class ResponsiveArticleImageTests(unittest.TestCase):
             banner.save(images / "sssrobotics_youtube_banner_trimmed.png", optimize=True)
             banner.save(images / "sssrobotics_github_banner_trimmed.png", optimize=True)
 
+            og_source = Image.new("RGB", (1736, 906), (8, 11, 9))
+            og_source.save(images / "og-image.png", optimize=True)
+
             logo = Image.new("RGBA", (512, 512), (118, 185, 0, 255))
             logo.save(images / "sss-robotics-logo.png", optimize=True)
 
@@ -193,6 +219,13 @@ class ResponsiveArticleImageTests(unittest.TestCase):
             self.assertIn("images/optimized/sssrobotics_youtube_banner-640.webp", results)
             self.assertIn("images/optimized/sssrobotics_youtube_banner-768.webp", results)
             self.assertIn("images/optimized/sssrobotics_youtube_banner-1280.webp", results)
+            self.assertIn("images/optimized/og-image-1200.jpg", results)
+            self.assertIn("images/optimized/og-image-1200.webp", results)
+            with Image.open(images / "optimized" / "og-image-1200.jpg") as og_jpg:
+                self.assertEqual(og_jpg.size, (1200, 627))
+            with Image.open(images / "optimized" / "og-image-1200.webp") as og_webp:
+                self.assertEqual(og_webp.size, (1200, 627))
+            self.assertTrue((images / "og-image.png").is_file())
             self.assertTrue((images / "optimized" / "sss-robotics-logo-96.webp").is_file())
             self.assertTrue((images / "optimized" / "sss-robotics-logo-192.webp").is_file())
             self.assertTrue((images / "optimized" / "sss-robotics-logo.webp").is_file())

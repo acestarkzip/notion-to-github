@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build SEO-ready static article pages, BlogPosting and BreadcrumbList JSON-LD, sitemap, and full-content RSS from Notion index."""
+"""Build SEO-ready static article pages, structured data, sitemap, and summary RSS from Notion index."""
 from __future__ import annotations
 
 import argparse
@@ -789,6 +789,45 @@ def description_from(markdown_text, memo):
     return body_description or trim_description(memo) or DEFAULT_DESCRIPTION
 
 
+def build_rss_feed(dated_posts, built_at=None):
+    """Build a compact RSS feed containing summaries, links, dates, and categories.
+
+    Full article HTML stays on canonical article pages. Keeping it out of
+    content:encoded avoids duplicating article markup and image references.
+    """
+    atom_ns = "http://www.w3.org/2005/Atom"
+    ET.register_namespace("atom", atom_ns)
+    rss = ET.Element("rss", {"version": "2.0"})
+    channel = ET.SubElement(rss, "channel")
+    ET.SubElement(channel, "title").text = f"{BRAND} 기술 아카이브"
+    ET.SubElement(channel, "link").text = f"{SITE_URL}/archive/"
+    ET.SubElement(channel, "description").text = DEFAULT_DESCRIPTION
+    ET.SubElement(channel, "language").text = "ko-KR"
+    ET.SubElement(channel, f"{{{atom_ns}}}link", {
+        "href": f"{SITE_URL}/rss.xml", "rel": "self", "type": "application/rss+xml"
+    })
+
+    build_time = built_at or datetime.now(timezone.utc)
+    if build_time.tzinfo is None:
+        build_time = build_time.replace(tzinfo=timezone.utc)
+    ET.SubElement(channel, "lastBuildDate").text = format_datetime(
+        build_time.astimezone(timezone.utc), usegmt=True
+    )
+
+    for post_date, post, link, content in dated_posts:
+        item = ET.SubElement(channel, "item")
+        ET.SubElement(item, "title").text = content["title"]
+        ET.SubElement(item, "link").text = link
+        ET.SubElement(item, "guid", {"isPermaLink": "true"}).text = link
+        published = datetime.combine(post_date, datetime.min.time(), tzinfo=timezone.utc)
+        ET.SubElement(item, "pubDate").text = format_datetime(published, usegmt=True)
+        ET.SubElement(item, "description").text = content["description"]
+        for tag in content.get("tags", []):
+            ET.SubElement(item, "category").text = tag
+
+    return rss
+
+
 def normalize_iso_datetime(value, fallback_date=""):
     """Return a Schema.org-friendly ISO datetime/date without inventing timestamps."""
     raw = str(value or "").strip()
@@ -1435,6 +1474,59 @@ def optimize_site_brand_assets(site_root):
                     }
         except (OSError, ValueError, Image.DecompressionBombError) as error:
             print(f"[WARN] logo optimization skipped for {logo_source}: {error}")
+
+    og_source = root / "images" / "og-image.png"
+    if og_source.is_file():
+        try:
+            with Image.open(og_source) as original:
+                image = ImageOps.exif_transpose(original)
+                image.load()
+                has_alpha = (
+                    "A" in image.getbands()
+                    or "transparency" in getattr(image, "info", {})
+                )
+                if has_alpha:
+                    rgba = image.convert("RGBA")
+                    background = Image.new("RGBA", rgba.size, (8, 11, 9, 255))
+                    background.alpha_composite(rgba)
+                    image = background.convert("RGB")
+                else:
+                    image = image.convert("RGB")
+
+                og_image = ImageOps.fit(
+                    image,
+                    (1200, 627),
+                    method=Image.Resampling.LANCZOS,
+                    centering=(0.5, 0.5),
+                )
+
+            jpeg_output = optimized_dir / "og-image-1200.jpg"
+            jpeg_output.parent.mkdir(parents=True, exist_ok=True)
+            og_image.save(
+                jpeg_output,
+                format="JPEG",
+                quality=88,
+                optimize=True,
+                progressive=True,
+                subsampling=0,
+            )
+
+            webp_output = optimized_dir / "og-image-1200.webp"
+            og_image.save(
+                webp_output,
+                format="WEBP",
+                quality=84,
+                method=6,
+            )
+
+            for output_path in (jpeg_output, webp_output):
+                results[output_path.relative_to(root).as_posix()] = {
+                    "width": 1200,
+                    "height": 627,
+                    "bytes": output_path.stat().st_size,
+                }
+        except (OSError, ValueError, Image.DecompressionBombError) as error:
+            print(f"[WARN] Open Graph image optimization skipped for {og_source}: {error}")
 
     favicon_source = root / "favicon.png"
     if favicon_source.is_file():
@@ -2365,7 +2457,7 @@ def main():
             raise RuntimeError(f"BlogPosting JSON-LD missing for {page_id}")
         validate_blogposting_page(page, canonical=canonical)
         out.write_text(page, encoding="utf-8", newline="\n")
-        rss_content_by_id[page_id] = {"body": body, "description": desc, "title": title, "tags": tags, "slug": slug}
+        rss_content_by_id[page_id] = {"description": desc, "title": title, "tags": tags, "slug": slug}
         urls.add(canonical)
         generated += 1
 
@@ -2508,49 +2600,8 @@ def main():
     ET.indent(sitemap_root, space="  ")
     ET.ElementTree(sitemap_root).write(sitemap_path, encoding="utf-8", xml_declaration=True)
 
-    # RSS 2.0 feed: include a concise description and the complete article HTML.
-    # The GitHub Actions workflow runs this builder after every Notion sync, so new
-    # and updated posts receive full RSS content without any manual Pages edits.
-    CONTENT_NS = "http://purl.org/rss/1.0/modules/content/"
-    ATOM_NS = "http://www.w3.org/2005/Atom"
-    ET.register_namespace("content", CONTENT_NS)
-    ET.register_namespace("atom", ATOM_NS)
-    rss = ET.Element("rss", {"version": "2.0"})
-    channel = ET.SubElement(rss, "channel")
-    ET.SubElement(channel, "title").text = f"{BRAND} 기술 아카이브"
-    ET.SubElement(channel, "link").text = f"{SITE_URL}/archive/"
-    ET.SubElement(channel, "description").text = DEFAULT_DESCRIPTION
-    ET.SubElement(channel, "language").text = "ko-KR"
-    ET.SubElement(channel, f"{{{ATOM_NS}}}link", {
-        "href": f"{SITE_URL}/rss.xml", "rel": "self", "type": "application/rss+xml"
-    })
-    ET.SubElement(channel, "lastBuildDate").text = format_datetime(datetime.now(timezone.utc), usegmt=True)
-    dated_posts = []
-    for post in index["posts"]:
-        try:
-            post_date = date_cls.fromisoformat(str(post.get("date", ""))[:10])
-            page_id = safe_slug(post.get("notion_page_id"))
-            slug = article_slug(post)
-        except (ValueError, TypeError):
-            continue
-        content = rss_content_by_id.get(page_id)
-        if not content:
-            print(f"[WARN] RSS skips post without generated static page: {page_id}")
-            continue
-        dated_posts.append((post_date, post, f"{SITE_URL}/archive/{slug}/", content))
-    dated_posts.sort(key=lambda item: (item[0], item[2]), reverse=True)
-    for post_date, post, link, content in dated_posts:
-        item = ET.SubElement(channel, "item")
-        ET.SubElement(item, "title").text = content["title"]
-        ET.SubElement(item, "link").text = link
-        ET.SubElement(item, "guid", {"isPermaLink": "true"}).text = link
-        published = datetime.combine(post_date, datetime.min.time(), tzinfo=timezone.utc)
-        ET.SubElement(item, "pubDate").text = format_datetime(published, usegmt=True)
-        ET.SubElement(item, "description").text = content["description"]
-        # RSS consumers that support the content module receive the full formatted article.
-        ET.SubElement(item, f"{{{CONTENT_NS}}}encoded").text = content["body"]
-        for tag in content["tags"]:
-            ET.SubElement(item, "category").text = tag
+    # RSS 2.0 feed: concise summaries and canonical article links only.
+    rss = build_rss_feed(dated_posts)
     rss_path = root / "rss.xml"
     ET.indent(rss, space="  ")
     ET.ElementTree(rss).write(rss_path, encoding="utf-8", xml_declaration=True)
@@ -2574,19 +2625,20 @@ def main():
         )
     if len(dated_posts) != len(index["posts"]):
         print(f"[WARN] RSS contains {len(dated_posts)} of {len(index['posts'])} posts with valid dates")
-    rss_check = ET.parse(rss_path).getroot()  # Ensure RSS is well-formed XML too.
+    rss_check = ET.parse(rss_path).getroot()  # Ensure summary RSS is well-formed XML.
     rss_items = rss_check.findall("./channel/item")
-    content_items = rss_check.findall(f"./channel/item/{{{CONTENT_NS}}}encoded")
-    if len(rss_items) != len(dated_posts) or len(content_items) != len(rss_items):
+    if len(rss_items) != len(dated_posts):
         raise RuntimeError(
-            f"RSS count/content mismatch: items={len(rss_items)}, full_content={len(content_items)}, expected={len(dated_posts)}"
+            f"RSS item count mismatch: items={len(rss_items)}, expected={len(dated_posts)}"
         )
     for item in rss_items:
-        if not (item.findtext(f"{{{CONTENT_NS}}}encoded") or "").strip():
-            raise RuntimeError("RSS item is missing full content:encoded")
+        if not (item.findtext("description") or "").strip():
+            raise RuntimeError("RSS item is missing its summary description")
+        if item.find("{http://purl.org/rss/1.0/modules/content/}encoded") is not None:
+            raise RuntimeError("RSS must not duplicate full article HTML in content:encoded")
     print(
         f"[SEO] generated {generated} static posts; sitemap URLs={len(sitemap_locs)}; "
-        f"RSS items={len(rss_items)} (full content); BlogPosting JSON-LD={generated}; "
+        f"RSS items={len(rss_items)} (summary only); BlogPosting JSON-LD={generated}; "
         f"English pages={len(ENGLISH_STATIC_PATHS)}; legacy redirects={redirected_legacy}; "
         f"English/Korean pairs updated={english_pairs_updated}"
     )
