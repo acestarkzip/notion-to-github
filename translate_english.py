@@ -19,7 +19,7 @@ from typing import Any
 import requests
 
 API_URL = "https://api.openai.com/v1/responses"
-DEFAULT_MODEL = "gpt-6.2-luna"
+DEFAULT_MODEL = "gpt-6-luna"
 MANUALLY_TRANSLATED_PAGE_IDS = {
     "422d9e129df780f584bae0693319b79e",
     "424d9e129df780df8a5def6ac34ae47f",
