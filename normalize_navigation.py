@@ -135,7 +135,7 @@ def normalize_document(path: Path, site_root: Path) -> bool:
 
     updated = inject_visitor_counter_script(updated)
     if updated != original:
-        path.write_text(updated, encoding="utf-8", newline="\\n")
+        path.write_text(updated, encoding="utf-8", newline="\n")
         return True
     return False
 
