@@ -239,10 +239,10 @@ class IndexNowCoverageTests(unittest.TestCase):
             urls,
             [
                 "https://www.sssrobotics.com/",
-                "https://www.sssrobotics.com/blog.html",
+                "https://www.sssrobotics.com/archive/",
                 "https://www.sssrobotics.com/en/",
-                "https://www.sssrobotics.com/en/articles/",
-                "https://www.sssrobotics.com/en/articles/isaac-sim-05-openusd-robot-assets-ik/",
+                "https://www.sssrobotics.com/en/archive/",
+                "https://www.sssrobotics.com/en/archive/isaac-sim-05-openusd-robot-assets-ik/",
             ],
         )
 

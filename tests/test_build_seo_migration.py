@@ -100,7 +100,7 @@ class TestReadableArticleSlugMigration(unittest.TestCase):
             expected = (
                 Path(temp_dir)
                 / "en"
-                / "articles"
+                / "archive"
                 / "isaac-sim-03-sensors-ros2"
                 / "index.html"
             )
