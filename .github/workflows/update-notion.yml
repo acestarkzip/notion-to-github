@@ -676,7 +676,7 @@ jobs:
         shell: bash
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENAI_TRANSLATION_MODEL: gpt-6.2-luna
+          OPENAI_TRANSLATION_MODEL: gpt-6-luna
         run: python translate_english.py --site-dir pages-site
 
       # 5) Notion-authoritative blog index에서 검색엔진용 정적 게시물 HTML과 sitemap을 생성합니다.
