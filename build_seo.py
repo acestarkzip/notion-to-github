@@ -3078,12 +3078,17 @@ def main():
         english_archive_entries.append({
             "title": english_title,
             "url": SITE_URL + english_path,
+            "datePublished": str((english_article or {}).get("datePublished") or ""),
         })
         validate_blogposting_page(
             english_text,
             canonical=SITE_URL + english_path,
             english_url=SITE_URL + english_path,
         )
+    english_archive_entries.sort(
+        key=lambda entry: entry.get("datePublished", ""),
+        reverse=True,
+    )
     update_archive_collection_jsonld(
         root,
         "en/archive/index.html",
