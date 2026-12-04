@@ -435,12 +435,12 @@ def write_rate_limit_backoff(cache_root: Path, wait_seconds: float | None, detai
     payload = {
         "not_before_utc": reset_at.isoformat(timespec="seconds"),
         "reason": "OpenAI model rate limit",
-        "detail": re.sub(r"\\s+", " ", str(detail or "")).strip()[:1000],
+        "detail": re.sub(r"\s+", " ", str(detail or "")).strip()[:1000],
     }
     marker = cache_root / BACKOFF_FILENAME
     temporary = marker.with_suffix(".tmp")
     temporary.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\\n",
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
     temporary.replace(marker)
