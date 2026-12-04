@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Normalize SSS Robotics navigation across home, archive, and article HTML pages.
 
-This runs after build_seo.py in the Notion -> GitHub Pages deployment. It deliberately
-changes only the primary navigation inside existing headers; article bodies, metadata,
-canonical URLs, breadcrumbs, and Notion Markdown are left untouched.
+Runs after build_seo.py in the Notion -> GitHub Pages deployment. Only the primary
+navigation is replaced; article bodies, metadata, breadcrumbs, and source Markdown
+remain untouched.
 """
 from __future__ import annotations
 
@@ -14,16 +14,16 @@ from urllib.parse import urlsplit
 
 SITE_URL = "https://www.sssrobotics.com"
 NAV_RE = re.compile(
-    r'(?P<open><nav\\b(?=[^>]*\\bclass=["\\'][^"\\']*\\bprimary-nav\\b[^"\\']*["\\'])[^>]*>)'
-    r'.*?(?P<close></nav\\s*>)',
+    r'(?P<open><nav\b(?=[^>]*\bclass=["\'][^"\']*\bprimary-nav\b[^"\']*["\'])[^>]*>)'
+    r'.*?(?P<close></nav\s*>)',
     re.IGNORECASE | re.DOTALL,
 )
 CANONICAL_RE = re.compile(
-    r'<link\\b(?=[^>]*\\brel=["\\']canonical["\\'])(?=[^>]*\\bhref=["\\']([^"\\']+)["\\'])[^>]*>',
+    r'<link\b(?=[^>]*\brel=["\']canonical["\'])(?=[^>]*\bhref=["\']([^"\']+)["\'])[^>]*>',
     re.IGNORECASE,
 )
 ALTERNATE_RE = re.compile(
-    r'<link\\b(?=[^>]*\\brel=["\\']alternate["\\'])(?=[^>]*\\bhreflang=["\\'](ko|en)["\\'])(?=[^>]*\\bhref=["\\']([^"\\']+)["\\'])[^>]*>',
+    r'<link\b(?=[^>]*\brel=["\']alternate["\'])(?=[^>]*\bhreflang=["\'](ko|en)["\'])(?=[^>]*\bhref=["\']([^"\']+)["\'])[^>]*>',
     re.IGNORECASE,
 )
 
@@ -32,13 +32,17 @@ def _canonical_url(document: str, path: Path) -> str:
     match = CANONICAL_RE.search(document)
     if match:
         return match.group(1)
-    return SITE_URL + ("/" + path.as_posix().lstrip("/") if path.name == "index.html" else "/")
+    if path.as_posix() == "index.html":
+        return SITE_URL + "/"
+    if path.as_posix() == "en/index.html":
+        return SITE_URL + "/en/"
+    return SITE_URL + "/"
 
 
 def _language(document: str, path: Path) -> str:
     if path.parts and path.parts[0].lower() == "en":
         return "en"
-    match = re.search(r'<html\\b[^>]*\\blang=["\\'](en)(?:-|["\\'])', document, re.I)
+    match = re.search(r'<html\b[^>]*\blang=["\'](en)(?:-|["\'])', document, re.I)
     return "en" if match else "ko"
 
 
@@ -80,7 +84,11 @@ def build_navigation(language: str, is_archive: bool, language_target: str) -> s
         f'<a class="language-switch" href="{language_target}" lang="{switch_lang}" '
         f'aria-label="{switch_aria}">{switch_label}</a>'
     )
-    return f'<nav class="primary-nav" id="primary-nav" aria-label="{nav_aria}">\\n    ' + "\\n    ".join(items) + "\\n  </nav>"
+    return (
+        f'<nav class="primary-nav" id="primary-nav" aria-label="{nav_aria}">\n'
+        + "\n".join(f"    {item}" for item in items)
+        + "\n  </nav>"
+    )
 
 
 def normalize_document(path: Path, site_root: Path) -> bool:
@@ -101,10 +109,10 @@ def normalize_document(path: Path, site_root: Path) -> bool:
     default_target = "/en/" if language == "ko" else "/"
     language_target = alternates.get("en" if language == "ko" else "ko", default_target)
     nav = build_navigation(language, is_archive, language_target)
-    updated = NAV_RE.sub(lambda match: match.group("open") + nav[len('<nav class="primary-nav" id="primary-nav" aria-label="' + ("Primary navigation" if language == "en" else "주 메뉴") + '">'): -len("</nav>")] + match.group("close"), original, count=1)
+    updated = NAV_RE.sub(lambda _match: nav, original, count=1)
 
     if updated != original:
-        path.write_text(updated, encoding="utf-8", newline="\\n")
+        path.write_text(updated, encoding="utf-8", newline="\n")
         return True
     return False
 
