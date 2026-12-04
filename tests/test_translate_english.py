@@ -1,6 +1,11 @@
 import unittest
 
-from translate_english import protect_markdown, restore_markdown, source_digest
+from translate_english import (
+    is_openai_quota_error,
+    protect_markdown,
+    restore_markdown,
+    source_digest,
+)
 
 
 class TranslationProtectionTests(unittest.TestCase):
@@ -29,6 +34,35 @@ class TranslationProtectionTests(unittest.TestCase):
         first = source_digest("제목", "메모", "본문 A")
         second = source_digest("제목", "메모", "본문 B")
         self.assertNotEqual(first, second)
+
+
+class OpenAIQuotaDiagnosticsTests(unittest.TestCase):
+    def test_insufficient_quota_is_not_treated_as_a_temporary_rate_limit(self):
+        self.assertTrue(
+            is_openai_quota_error(
+                "insufficient_quota",
+                "insufficient_quota",
+                "You exceeded your current quota.",
+            )
+        )
+
+    def test_rate_limit_exceeded_remains_retryable(self):
+        self.assertFalse(
+            is_openai_quota_error(
+                "rate_limit_exceeded",
+                "requests",
+                "Too many requests. Please retry after a short delay.",
+            )
+        )
+
+    def test_billing_hard_limit_is_detected_from_message(self):
+        self.assertTrue(
+            is_openai_quota_error(
+                "",
+                "invalid_request_error",
+                "The billing hard limit for this project has been reached.",
+            )
+        )
 
 
 if __name__ == "__main__":
