@@ -79,5 +79,37 @@ class TestSharedNavigation(unittest.TestCase):
             self.assertIn("post.html", relative)
 
 
+class TestVisitorCounterInjection(unittest.TestCase):
+    def test_counter_script_is_injected_once_on_korean_homepage(self):
+        html = '<!doctype html><html lang="ko"><body><footer class="site-footer"></footer></body></html>'
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            page = root / "index.html"
+            page.write_text(html, encoding="utf-8")
+
+            self.assertTrue(normalize_navigation.normalize_document(page, root))
+            output = page.read_text(encoding="utf-8")
+            self.assertIn('src="/js/visitor-counter.js?v=20261204-v1"', output)
+            self.assertEqual(output.count(normalize_navigation.VISITOR_COUNTER_MARKER), 1)
+            self.assertLess(output.index("visitor-counter.js"), output.index("</body>"))
+
+            self.assertFalse(normalize_navigation.normalize_document(page, root))
+            output_again = page.read_text(encoding="utf-8")
+            self.assertEqual(output_again.count(normalize_navigation.VISITOR_COUNTER_MARKER), 1)
+
+    def test_counter_script_is_injected_even_when_page_has_no_primary_navigation(self):
+        html = '<!doctype html><html lang="en"><body><main>Verification page</main></body></html>'
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            page = root / "verification.html"
+            page.write_text(html, encoding="utf-8")
+
+            self.assertTrue(normalize_navigation.normalize_document(page, root))
+            output = page.read_text(encoding="utf-8")
+            self.assertEqual(output.count(normalize_navigation.VISITOR_COUNTER_MARKER), 1)
+            self.assertIn('lang="en"', output)
+
+
+
 if __name__ == "__main__":
     unittest.main()
