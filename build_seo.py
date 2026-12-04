@@ -793,7 +793,8 @@ def build_rss_feed(dated_posts, built_at=None):
     """Build a compact RSS feed containing summaries, links, dates, and categories.
 
     Full article HTML stays on canonical article pages. Keeping it out of
-    content:encoded avoids duplicating article markup and image references.
+    content:encoded avoids duplicating article markup and image references. This
+    compact feed is regenerated on every scheduled and manual Notion deployment.
     """
     atom_ns = "http://www.w3.org/2005/Atom"
     ET.register_namespace("atom", atom_ns)
