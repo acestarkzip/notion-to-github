@@ -97,7 +97,7 @@ def openai_error_details(response: requests.Response) -> tuple[str, str, str]:
     """Extract safe, useful error metadata without logging request headers or secrets."""
     try:
         payload = response.json()
-    except (ValueError, requests.JSONDecodeError):
+    except ValueError:
         payload = {}
     error = payload.get("error", {}) if isinstance(payload, dict) else {}
     if not isinstance(error, dict):
