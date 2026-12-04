@@ -58,11 +58,14 @@ permissions:
 # 수동/예약 실행이 동시에 목적지 저장소에 쓰지 않도록 직렬화합니다.
 concurrency:
   group: notion-til-pages-safe-deploy
-  cancel-in-progress: false
+  # One-time release fix: cancel the stale full-backfill run so the bounded
+  # code-only deployment can publish without re-exporting all Notion content.
+  cancel-in-progress: true
 
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
 
     steps:
       # 1) 원본 자동화 저장소: acestarkzip/notion-to-github
@@ -182,6 +185,11 @@ jobs:
           echo ">> 선택된 조회 범위: $FETCH_MODE (KST)"
 
       - name: Run Notion exporter
+        # A code-only deployment reuses the authoritative blog-index.json and Markdown
+        # already present in Pages. Avoid turning every SEO/UI code change into a full
+        # Notion + media backfill (50+ pages); scheduled/manual runs still export normally.
+        if: github.event_name != 'push'
+        timeout-minutes: 60
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
           NOTION_DATABASE_ID: ${{ secrets.NOTION_DATABASE_ID }}
@@ -502,6 +510,8 @@ jobs:
       # 4) Notion 전체 데이터베이스 스냅샷을 기준으로 공개 게시글 목록을 생성합니다.
       # 삭제된 Notion 페이지의 Markdown은 보존하지만 blog-index.json에서는 제외합니다.
       - name: Build canonical blog index (Notion is source of truth)
+        # On code-only pushes, retain the previously verified Notion-derived blog index.
+        if: github.event_name != 'push'
         shell: bash
         run: |
           set -euo pipefail
@@ -672,6 +682,9 @@ jobs:
       # 4-1) Notion 원문과 기존 영문 캐시를 비교해 새 글/수정 글만 영문으로 번역합니다.
       # 번역 API 장애는 한국어 배포를 막지 않으며, 이전 성공 캐시는 유지합니다.
       - name: Generate English archive translations
+        # Code-only pushes deploy existing successful translations/cache without
+        # starting a potentially large first-time translation backfill.
+        if: github.event_name != 'push'
         id: translate-english
         # Prevent the initial translation backfill from holding up the Korean site deployment.
         # Successful per-article results are cached and reused by the next scheduled run.
