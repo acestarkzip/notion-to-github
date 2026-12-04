@@ -679,11 +679,9 @@ jobs:
           PY
 
       # 4-1) Notion 원문과 기존 영문 캐시를 비교해 새 글/수정 글만 영문으로 번역합니다.
-      # 번역 API 장애는 한국어 배포를 막지 않으며, 이전 성공 캐시는 유지합니다.
+      # 코드 전용 push도 기존 Pages Markdown/blog-index.json을 재사용해 번역 백필을 실행합니다.
+      # API 사용 한도 오류는 상세 코드를 남기고 한국어 배포는 계속 진행합니다.
       - name: Generate English archive translations
-        # Code-only pushes deploy existing successful translations/cache without
-        # starting a potentially large first-time translation backfill.
-        if: github.event_name != 'push'
         id: translate-english
         # Prevent the initial translation backfill from holding up the Korean site deployment.
         # Successful per-article results are cached and reused by the next scheduled run.
@@ -693,6 +691,8 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_TRANSLATION_MODEL: gpt-6-luna
+          OPENAI_TRANSLATION_WORKERS: "1"
+          OPENAI_TRANSLATION_MIN_INTERVAL_SECONDS: "3"
         run: python translate_english.py --site-dir pages-site
 
       # 5) Notion-authoritative blog index에서 검색엔진용 정적 게시물 HTML과 sitemap을 생성합니다.
