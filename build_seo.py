@@ -801,9 +801,11 @@ def update_english_archive_page_html(site_root, posts, translations):
     )
     if count_replaced != 1:
         raise RuntimeError("en/archive/index.html must contain exactly one #post-count element")
+    card_start = start_marker_index(updated, start_marker)
+    card_end = updated.index(end_marker, card_start)
     actual_cards = re.findall(
         r"<a\b(?=[^>]*\bclass=['\"][^'\"]*\bpost-item\b)[^>]*>",
-        updated[start_marker_index(updated, start_marker):],
+        updated[card_start:card_end],
         flags=re.I | re.S,
     )
     if len(actual_cards) != len(cards):
