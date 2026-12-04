@@ -56,11 +56,10 @@ permissions:
   contents: read
 
 # 수동/예약 실행이 동시에 목적지 저장소에 쓰지 않도록 직렬화합니다.
+# Serialize every writer to the Pages repository. Never cancel an active safe deploy.
 concurrency:
   group: notion-til-pages-safe-deploy
-  # One-time release fix: cancel the stale full-backfill run so the bounded
-  # code-only deployment can publish without re-exporting all Notion content.
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-and-deploy:
