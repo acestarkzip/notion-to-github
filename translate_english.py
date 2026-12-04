@@ -125,6 +125,7 @@ def request_translation(
         "input": user_input,
         "text": {"format": {"type": "json_object"}},
         "max_output_tokens": 30000,
+        "store": False,
     }
     headers = {
         "Authorization": f"Bearer {api_key}",
