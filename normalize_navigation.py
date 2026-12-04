@@ -40,11 +40,11 @@ def inject_visitor_counter_script(document: str) -> str:
     """Load the first-party visitor counter once on every public HTML page."""
     if VISITOR_COUNTER_MARKER in document:
         return document
-    if not re.search(r"</body\\s*>", document, flags=re.IGNORECASE):
+    if not re.search(r"</body\s*>", document, flags=re.IGNORECASE):
         return document
     return re.sub(
-        r"</body\\s*>",
-        lambda match: VISITOR_COUNTER_SCRIPT + "\\n" + match.group(0),
+        r"</body\s*>",
+        lambda match: VISITOR_COUNTER_SCRIPT + "\n" + match.group(0),
         document,
         count=1,
         flags=re.IGNORECASE,
