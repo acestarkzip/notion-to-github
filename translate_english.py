@@ -105,7 +105,7 @@ def openai_error_details(response: requests.Response) -> tuple[str, str, str]:
     code = str(error.get("code") or "")
     error_type = str(error.get("type") or "")
     message = str(error.get("message") or getattr(response, "text", "") or "")
-    message = re.sub(r"\\s+", " ", message).strip()[:600]
+    message = re.sub(r"\s+", " ", message).strip()[:600]
     return code, error_type, message
 
 
@@ -117,6 +117,7 @@ def is_openai_quota_error(code: str, error_type: str, message: str) -> bool:
         for marker in (
             "insufficient_quota",
             "billing_hard_limit",
+            "billing hard limit",
             "billing_not_active",
             "quota_exceeded",
             "exceeded your current quota",
