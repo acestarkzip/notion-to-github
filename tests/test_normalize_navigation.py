@@ -80,6 +80,26 @@ class TestSharedNavigation(unittest.TestCase):
 
 
 class TestVisitorCounterInjection(unittest.TestCase):
+    def test_stylesheet_cache_version_is_bumped_for_shared_counter_css(self):
+        html = (
+            '<html lang="ko"><head>'
+            '<link rel="stylesheet" href="/css/style.css?v=20261204-bilingual-parity-v6">'
+            '</head><body></body></html>'
+        )
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            page = root / "index.html"
+            page.write_text(html, encoding="utf-8")
+
+            normalize_navigation.normalize_document(page, root)
+            output = page.read_text(encoding="utf-8")
+
+        self.assertIn(
+            '/css/style.css?v=20261204-visitor-counter-v1',
+            output,
+        )
+        self.assertNotIn("bilingual-parity-v6", output)
+
     def test_counter_script_is_injected_once_on_korean_homepage(self):
         html = '<!doctype html><html lang="ko"><body><footer class="site-footer"></footer></body></html>'
         with tempfile.TemporaryDirectory() as temp:
