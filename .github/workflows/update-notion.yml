@@ -58,7 +58,7 @@ permissions:
 # 수동/예약 실행이 동시에 목적지 저장소에 쓰지 않도록 직렬화합니다.
 concurrency:
   group: notion-til-pages-safe-deploy
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-and-deploy:
