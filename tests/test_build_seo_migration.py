@@ -255,5 +255,32 @@ class TestOptimizedImagesAndHomepageStaticPosts(unittest.TestCase):
         )
 
 
+
+class TestBilingualKoreanArticleParity(unittest.TestCase):
+    def test_korean_generated_articles_load_shared_bilingual_assistant(self):
+        source = "<!doctype html><html lang='ko'><body><main>Article</main></body></html>"
+
+        output = build_seo.defer_static_article_assistant(source)
+
+        config_src = "/js/sss-assistant-config.js?v=20261204-bilingual-v1"
+        assistant_src = "/js/sss-assistant.js?v=20261204-bilingual-v2"
+        self.assertIn("SSS_ROBOTICS_DEFER_ASSISTANT", output)
+        self.assertIn(config_src, output)
+        self.assertIn(assistant_src, output)
+        self.assertLess(output.index(config_src), output.index(assistant_src))
+        self.assertIn("document.body.appendChild(script)", output)
+        self.assertEqual(build_seo.defer_static_article_assistant(output), output)
+
+    def test_korean_article_category_uses_document_topic_instead_of_blog(self):
+        post = {
+            "title": "DLI 2 #06 | SIL · HIL 개념과 ROS 2 기반 로봇 구동",
+        }
+
+        category = build_seo.archive_category(post)
+
+        self.assertEqual(category, "ROBOTICS")
+        self.assertNotEqual(category, "BLOG")
+
+
 if __name__ == "__main__":
     unittest.main()
