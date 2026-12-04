@@ -245,6 +245,22 @@ def translate_site(site_root: Path) -> tuple[int, int, int]:
             temporary.replace(cache_path)
             translated_count += 1
             print(f"[TRANSLATE] created/updated English edition: {title}")
+        except requests.HTTPError as exc:
+            failed_count += 1
+            response = getattr(exc, "response", None)
+            status = response.status_code if response is not None else None
+            print(
+                f"::warning::OpenAI translation request failed for {raw_page_id} "
+                f"(HTTP {status}): {exc}"
+            )
+            # Authentication, permission, and invalid-request errors affect every page.
+            # Stop after the first one; the workflow continues with Korean publishing.
+            if status in {400, 401, 403, 404}:
+                raise SystemExit(
+                    f"OpenAI API configuration/request error (HTTP {status}); "
+                    "English translation stopped. Korean publishing remains enabled."
+                ) from exc
+            # Leave any previously published translation cache untouched.
         except Exception as exc:
             failed_count += 1
             print(f"::warning::English translation failed for {raw_page_id}: {type(exc).__name__}: {exc}")
