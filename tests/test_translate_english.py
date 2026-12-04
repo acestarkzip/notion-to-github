@@ -1,7 +1,9 @@
 import unittest
 
 from translate_english import (
+    deferred_rate_limit_wait,
     is_openai_quota_error,
+    parse_retry_after_message,
     protect_markdown,
     restore_markdown,
     source_digest,
@@ -61,6 +63,53 @@ class OpenAIQuotaDiagnosticsTests(unittest.TestCase):
                 "",
                 "invalid_request_error",
                 "The billing hard limit for this project has been reached.",
+            )
+        )
+
+
+class OpenAIRateLimitDeferralTests(unittest.TestCase):
+    def test_parses_long_retry_after_duration(self):
+        self.assertAlmostEqual(
+            parse_retry_after_message("Please try again in 13h57m38.88s."),
+            13 * 3600 + 57 * 60 + 38.88,
+        )
+
+    def test_parses_requests_per_day_reset_duration(self):
+        self.assertEqual(
+            parse_retry_after_message("Please try again in 28m48s."),
+            28 * 60 + 48,
+        )
+
+    def test_defers_daily_request_limit_without_retrying_same_batch(self):
+        wait = deferred_rate_limit_wait(
+            "rate_limit_exceeded",
+            "Rate limit reached on requests per day (RPD): Limit 50, Used 50. "
+            "Please try again in 28m48s.",
+        )
+        self.assertEqual(wait, 28 * 60 + 48)
+
+    def test_defers_tokens_per_minute_bucket(self):
+        wait = deferred_rate_limit_wait(
+            "rate_limit_exceeded",
+            "Rate limit reached on tokens per min (TPM). "
+            "Please try again in 13h57m38.88s.",
+        )
+        self.assertAlmostEqual(wait, 13 * 3600 + 57 * 60 + 38.88)
+
+    def test_short_rate_limit_without_long_bucket_can_retry(self):
+        self.assertIsNone(
+            deferred_rate_limit_wait(
+                "rate_limit_exceeded",
+                "Too many requests. Please retry shortly.",
+                retry_after_header="5",
+            )
+        )
+
+    def test_other_error_codes_are_not_misclassified_as_rate_limits(self):
+        self.assertIsNone(
+            deferred_rate_limit_wait(
+                "insufficient_quota",
+                "You exceeded your current quota.",
             )
         )
 
