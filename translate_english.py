@@ -123,7 +123,23 @@ def request_translation(
         "model": model,
         "instructions": instructions,
         "input": user_input,
-        "text": {"format": {"type": "json_object"}},
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "name": "sss_robotics_english_translation",
+                "strict": True,
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "title": {"type": "string"},
+                        "description": {"type": "string"},
+                        "content_markdown": {"type": "string"},
+                    },
+                    "required": ["title", "description", "content_markdown"],
+                    "additionalProperties": False,
+                },
+            }
+        },
         "max_output_tokens": 30000,
         "store": False,
     }
