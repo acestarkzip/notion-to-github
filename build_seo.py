@@ -672,6 +672,159 @@ def validate_blogposting_page(page_text, canonical=None, english_url=None):
     return article
 
 
+def update_english_archive_page_html(site_root, posts, translations):
+    """Update visible English archive cards while preserving the five hand-written cards."""
+    archive_path = Path(site_root) / "en" / "archive" / "index.html"
+    if not archive_path.is_file():
+        raise RuntimeError(f"Missing English archive index: {archive_path}")
+
+    content = archive_path.read_text(encoding="utf-8")
+    start_marker = "<!-- SSS_ENGLISH_STATIC_ARCHIVE_START -->"
+    end_marker = "<!-- SSS_ENGLISH_STATIC_ARCHIVE_END -->"
+    if content.count(start_marker) != 1 or content.count(end_marker) != 1:
+        raise RuntimeError(
+            "en/archive/index.html must contain exactly one SSS_ENGLISH_STATIC_ARCHIVE_START/END marker pair"
+        )
+    start = content.index(start_marker) + len(start_marker)
+    end = content.index(end_marker)
+    if end < start:
+        raise RuntimeError("English archive markers are reversed")
+
+    existing_html = content[start:end]
+    existing_cards = re.findall(
+        r"<a\b(?=[^>]*\bclass=['\"][^'\"]*\bpost-item\b)[^>]*>.*?</a>",
+        existing_html,
+        flags=re.I | re.S,
+    )
+    manual_paths = set(MANUAL_ENGLISH_ARTICLE_PATHS.values())
+    manual_cards = []
+    for card in existing_cards:
+        opening = re.search(r"<a\b[^>]*>", card, flags=re.I | re.S)
+        href = re.search(r"\bhref=['\"]([^'\"]+)['\"]", opening.group(0), flags=re.I) if opening else None
+        if not href:
+            continue
+        path = urlsplit(href.group(1)).path
+        if not path.endswith("/"):
+            path += "/"
+        if path in manual_paths:
+            manual_cards.append(card)
+
+    generated_cards = []
+    generated_index = 0
+    for post in posts:
+        page_id = safe_slug(post.get("notion_page_id"))
+        if page_id in MANUAL_ENGLISH_ARTICLE_PATHS:
+            continue
+        translation = translations.get(page_id)
+        english_path = ENGLISH_ARTICLE_PATHS.get(page_id)
+        if not translation or not english_path:
+            continue
+
+        raw_date = (
+            normalize_iso_datetime(post.get("date"))
+            or normalize_iso_datetime(post.get("created_time"))
+        )
+        date_value = raw_date[:10]
+        try:
+            date_object = date_cls.fromisoformat(date_value)
+        except (TypeError, ValueError):
+            print(f"[WARN] English archive card skipped because date is invalid: {page_id}")
+            continue
+
+        title = str(translation.get("title") or "").strip()
+        description = trim_description(translation.get("description"), 155)
+        if not title or not description:
+            continue
+
+        # Show only already-English technical tags here. The article title and
+        # summary are translated text, while Korean-only taxonomy tags are hidden
+        # rather than leaking untranslated UI labels into the English archive.
+        tags = [
+            tag for tag in notion_tag_names(post)
+            if tag and not re.search(r"[가-힣]", tag)
+        ][:4]
+        topics = "|".join(tags)
+        category = " / ".join(tag.upper() for tag in tags[:3]) or "TECHNICAL DOCUMENTATION"
+
+        raw_number = post.get("number")
+        try:
+            number = int(raw_number)
+        except (TypeError, ValueError, OverflowError):
+            generated_index += 1
+            number = generated_index
+
+        pretty_date = date_object.strftime("%B %d, %Y").replace(" 0", " ")
+        chips = "".join(
+            f'<span class="post-tag-chip">{esc(tag)}</span>'
+            for tag in tags
+        )
+        card = (
+            f'<a class="post-item" href="{esc(english_path)}" '
+            f'data-date="{esc(date_value)}" data-topics="{esc(topics)}" '
+            f'aria-label="{esc(title)}, {esc(pretty_date)}">'
+            f'<span class="post-number">{number:02d}</span>'
+            f'<time class="post-date" datetime="{esc(date_value)}">{date_value.replace("-", ".")}</time>'
+            f'<span class="post-main"><span class="post-category">{esc(category)}</span>'
+            f'<span class="post-title">{esc(title)}</span></span>'
+            f'<span class="post-tags">{chips}</span>'
+            f'<span class="post-memo">{esc(description)}</span>'
+            '<span class="post-arrow" aria-hidden="true">↗</span>'
+            '</a>'
+        )
+        generated_cards.append(card)
+
+    cards = manual_cards + generated_cards
+    cards.sort(
+        key=lambda card: (
+            (re.search(r'\bdata-date=["\'](\d{4}-\d{2}-\d{2})["\']', card, re.I) or [None, ""])[1],
+            card,
+        ),
+        reverse=True,
+    )
+    rendered_cards = "\n    ".join(cards)
+    updated = (
+        content[:start]
+        + "\n    "
+        + rendered_cards
+        + "\n    "
+        + content[end:]
+    )
+
+    count_pattern = re.compile(
+        r'(<strong\b[^>]*\bid=["\']post-count["\'][^>]*>).*?(</strong>)',
+        re.I | re.S,
+    )
+    updated, count_replaced = count_pattern.subn(
+        lambda match: match.group(1) + f"{len(cards):02d}" + match.group(2),
+        updated,
+        count=1,
+    )
+    if count_replaced != 1:
+        raise RuntimeError("en/archive/index.html must contain exactly one #post-count element")
+    actual_cards = re.findall(
+        r"<a\b(?=[^>]*\bclass=['\"][^'\"]*\bpost-item\b)[^>]*>",
+        updated[start_marker_index(updated, start_marker):],
+        flags=re.I | re.S,
+    )
+    if len(actual_cards) != len(cards):
+        raise RuntimeError(
+            f"English archive card count mismatch: rendered={len(cards)}, detected={len(actual_cards)}"
+        )
+    archive_path.write_text(updated, encoding="utf-8", newline="\n")
+    print(
+        f"[EN] wrote {len(generated_cards)} translated entries and preserved "
+        f"{len(manual_cards)} manual entries in en/archive/index.html"
+    )
+    return len(cards)
+
+
+def start_marker_index(content, marker):
+    """Return the first character after a unique marker."""
+    if content.count(marker) != 1:
+        raise RuntimeError(f"Expected exactly one marker: {marker}")
+    return content.index(marker) + len(marker)
+
+
 def update_archive_collection_jsonld(site_root, relative_path, canonical, name, description, language, entries):
     """Add CollectionPage/ItemList JSON-LD to an archive page without duplicating scripts."""
     schema = {
@@ -2603,6 +2756,15 @@ def main():
         korean_slug = slug_by_id.get(page_id)
         if not korean_slug:
             continue
+        source_path = Path(str(post.get("path") or ""))
+        if (
+            source_path.is_absolute()
+            or ".." in source_path.parts
+            or not source_path.as_posix().startswith("TIL/")
+            or source_path.suffix.lower() != ".md"
+            or not (root / source_path).is_file()
+        ):
+            continue
         english_path = f"/en/archive/{korean_slug}/"
         if english_path in manual_paths:
             english_path = f"/en/archive/{korean_slug}-{page_id[:6]}/"
@@ -2828,6 +2990,11 @@ def main():
         root, available_posts, slug_by_id, english_translations, post_id_by_path
     )
     print(f"[EN] machine-translated article pages generated: {english_generated}")
+
+    english_archive_card_count = update_english_archive_page_html(
+        root, available_posts, english_translations
+    )
+    print(f"[EN] visible English archive cards: {english_archive_card_count}")
 
     for name in ("about.html", "projects.html", "contact.html"):
         if (root / name).is_file():
