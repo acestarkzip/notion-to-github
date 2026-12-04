@@ -4,6 +4,8 @@ from translate_english import (
     deferred_rate_limit_wait,
     is_openai_quota_error,
     parse_retry_after_message,
+    read_rate_limit_backoff,
+    write_rate_limit_backoff,
     protect_markdown,
     restore_markdown,
     source_digest,
@@ -112,6 +114,48 @@ class OpenAIRateLimitDeferralTests(unittest.TestCase):
                 "You exceeded your current quota.",
             )
         )
+
+
+class OpenAIRateLimitBackoffPersistenceTests(unittest.TestCase):
+    def test_rate_limit_backoff_is_persisted_and_reused(self):
+        from datetime import datetime, timedelta, timezone
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_rate_limit_backoff(
+                root,
+                28 * 60 + 48,
+                "requests per day limit reached; retry in 28m48s",
+            )
+            marker = root / ".openai-rate-limit-backoff.json"
+            self.assertTrue(marker.is_file())
+            payload = read_rate_limit_backoff(root)
+            self.assertIsNotNone(payload)
+            reset_at = datetime.fromisoformat(payload["not_before_utc"])
+            self.assertGreater(reset_at, datetime.now(timezone.utc))
+
+    def test_expired_backoff_marker_is_removed(self):
+        import json
+        import tempfile
+        from datetime import datetime, timedelta, timezone
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            marker = root / ".openai-rate-limit-backoff.json"
+            marker.write_text(
+                json.dumps({
+                    "not_before_utc": (
+                        datetime.now(timezone.utc) - timedelta(minutes=1)
+                    ).isoformat()
+                }),
+                encoding="utf-8",
+            )
+            self.assertIsNone(read_rate_limit_backoff(root))
+            self.assertFalse(marker.exists())
+
 
 
 if __name__ == "__main__":
