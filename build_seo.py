@@ -40,6 +40,8 @@ ENGLISH_STATIC_PATHS = [
     "/en/archive/",
     *ENGLISH_ARTICLE_PATHS.values(),
 ]
+MANUAL_ENGLISH_ARTICLE_PATHS = dict(ENGLISH_ARTICLE_PATHS)
+ENGLISH_TRANSLATION_MARKER = "<!-- SSS_ROBOTICS_AI_TRANSLATED_ENGLISH_PAGE -->"
 KOREAN_STATIC_PATHS = ["/", "/archive/"]
 KOREAN_RELEASE_DATE = "2026-12-01"
 
@@ -425,6 +427,8 @@ def load_or_create_article_slugs(site_root, posts):
         english_path = ENGLISH_ARTICLE_PATHS.get(page_id)
         if english_path:
             record["en"] = english_path
+        else:
+            record.pop("en", None)
         page_records[page_id] = record
         post["seo_slug"] = slug
         slug_by_id[page_id] = slug
@@ -2232,6 +2236,347 @@ def cleanup_unreferenced_article_images(site_root) -> int:
     return removed
 
 
+def load_english_translation_cache(site_root, posts):
+    """Load cached translations for the currently active Notion pages only."""
+    cache_root = Path(site_root) / ".translations" / "en"
+    translations = {}
+    for post in posts:
+        page_id = safe_slug(post.get("notion_page_id"))
+        if page_id in MANUAL_ENGLISH_ARTICLE_PATHS:
+            continue
+        cache_path = cache_root / f"{page_id}.json"
+        if not cache_path.is_file():
+            continue
+        try:
+            record = json.loads(cache_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            print(f"[WARN] invalid English translation cache for {page_id}: {exc}")
+            continue
+        required = ("title", "description", "content_markdown")
+        if any(not isinstance(record.get(key), str) or not record[key].strip() for key in required):
+            print(f"[WARN] incomplete English translation cache for {page_id}; page omitted")
+            continue
+        translations[page_id] = record
+        if record.get("source_sha256") != "":
+            # A stale cache may be the last successful edition when the API is
+            # temporarily unavailable. Keep it published and log the condition.
+            print(f"[EN] loaded cached translation: {page_id}")
+    return translations
+
+
+def _replace_meta_content(page_html, selector_attribute, selector_value, new_value):
+    selector = re.compile(
+        r"<meta\\b[^>]*>", re.IGNORECASE
+    )
+    escaped_value = esc(new_value)
+
+    def replace_tag(match):
+        tag = match.group(0)
+        if not re.search(
+            rf"\\b{re.escape(selector_attribute)}=[\"']{re.escape(selector_value)}[\"']",
+            tag,
+            re.I,
+        ):
+            return tag
+        return re.sub(
+            r"(\\bcontent\\s*=\\s*)([\"'])[^\\"']*\\2",
+            lambda content_match: content_match.group(1)
+            + content_match.group(2)
+            + escaped_value
+            + content_match.group(2),
+            tag,
+            count=1,
+            flags=re.I,
+        )
+
+    return selector.sub(replace_tag, page_html)
+
+
+def render_english_translation_pages(site_root, posts, slug_by_id, translations, post_id_by_path):
+    """Render cached English Markdown with the shared production English article shell."""
+    if not translations:
+        return 0
+
+    donor_path = resolve_site_page_file(
+        site_root, next(iter(MANUAL_ENGLISH_ARTICLE_PATHS.values()))
+    )
+    if not donor_path.is_file():
+        raise RuntimeError(f"English article template is missing: {donor_path}")
+    donor = donor_path.read_text(encoding="utf-8")
+    canonical_match = re.search(
+        r'<link\\b[^>]*rel=["\\']canonical["\\'][^>]*href=["\\']([^"\\']+)',
+        donor,
+        re.I,
+    )
+    ko_match = re.search(
+        r'<link\\b(?=[^>]*rel=["\\']alternate["\\'])(?=[^>]*hreflang=["\\']ko["\\'])[^>]*href=["\\']([^"\\']+)',
+        donor,
+        re.I,
+    )
+    if not canonical_match or not ko_match:
+        raise RuntimeError("The English article template must include canonical and Korean hreflang links.")
+    donor_english_url = canonical_match.group(1)
+    donor_korean_url = ko_match.group(1)
+
+    generated = 0
+    active_generated_files = set()
+    for post in posts:
+        page_id = safe_slug(post.get("notion_page_id"))
+        translation = translations.get(page_id)
+        if not translation:
+            continue
+        korean_slug = slug_by_id.get(page_id)
+        english_path = ENGLISH_ARTICLE_PATHS.get(page_id)
+        if not korean_slug or not english_path:
+            print(f"[WARN] cannot pair English translation without a Korean slug: {page_id}")
+            continue
+
+        md_rel = Path(str(post.get("path", "")))
+        if (
+            md_rel.is_absolute()
+            or ".." in md_rel.parts
+            or not md_rel.as_posix().startswith("TIL/")
+            or md_rel.suffix.lower() != ".md"
+        ):
+            print(f"[WARN] skip unsafe English source Markdown path: {md_rel}")
+            continue
+        md_file = Path(site_root) / md_rel
+        if not md_file.is_file():
+            print(f"[WARN] skip English article with missing Korean source: {md_file}")
+            continue
+
+        title = str(translation["title"]).strip()
+        description = trim_description(translation["description"], 155)
+        if not description:
+            description = trim_description(description_from(md_file.read_text(encoding="utf-8"), post.get("memo", "")), 155)
+        raw_markdown = str(translation["content_markdown"])
+        markdown_html = markdown.markdown(
+            protect_standalone_hashtag_rows(raw_markdown),
+            extensions=["extra", "sane_lists", "nl2br"],
+        )
+        markdown_html = re.sub(
+            r"<h1\\b[^>]*>.*?</h1>\\s*", "", markdown_html, count=1, flags=re.I | re.S
+        )
+        markdown_html = demote_markdown_headings(markdown_html)
+        markdown_html, anchor_count, toc_link_count = attach_heading_anchor_ids(markdown_html)
+        markdown_html = sanitize_article_html(markdown_html)
+        markdown_html = rewrite_local_links(
+            markdown_html,
+            md_file,
+            site_root,
+            post_id_by_path,
+            post_slug=article_slug(post),
+            article_title=title,
+        )
+        if toc_link_count != anchor_count and (toc_link_count or anchor_count):
+            raise RuntimeError(
+                f"English TOC anchor mismatch for {page_id}: links={toc_link_count}, anchors={anchor_count}"
+            )
+        if re.search(r"<h1\\b", markdown_html, flags=re.I):
+            raise RuntimeError(f"Unexpected H1 remains in English body for {page_id}")
+
+        published_time = normalize_iso_datetime(post.get("date")) or normalize_iso_datetime(post.get("created_time"))
+        modified_time = normalize_iso_datetime(post.get("last_edited_time"), published_time)
+        if not published_time:
+            raise RuntimeError(f"English article has no valid source date: {page_id}")
+        image_info = first_image_from_html(markdown_html)
+        default_image = f"{SITE_URL}/images/sss-robotics-logo.png"
+        image_url = image_info["url"] if image_info else default_image
+        image_alt = (image_info.get("alt") if image_info else "") or f"{title} - SSS Robotics"
+        canonical = SITE_URL + english_path
+        korean_url = f"{SITE_URL}/archive/{korean_slug}/"
+        article_title = f"{title} | SSS Robotics"
+        pretty_date = datetime.fromisoformat(published_time.replace("Z", "+00:00")).strftime("%b %-d, %Y").upper()
+
+        page = donor
+        page = page.replace(donor_english_url, canonical)
+        page = page.replace(donor_korean_url, korean_url)
+        page = re.sub(
+            r"<title>.*?</title>",
+            f"<title>{esc(article_title)}</title>",
+            page,
+            count=1,
+            flags=re.I | re.S,
+        )
+        page = re.sub(
+            r'<link\\b[^>]*rel=["\\']canonical["\\'][^>]*>',
+            f'<link rel="canonical" href="{esc(canonical)}">',
+            page,
+            count=1,
+            flags=re.I,
+        )
+        alternates = (
+            f'<link rel="alternate" hreflang="en" href="{esc(canonical)}">\\n'
+            f'  <link rel="alternate" hreflang="ko" href="{esc(korean_url)}">'
+        )
+        page = re.sub(
+            r'<link\\b(?=[^>]*rel=["\\']alternate["\\'])[^>]*>',
+            "",
+            page,
+            flags=re.I,
+        )
+        page = re.sub(
+            r'(<link rel="canonical"[^>]*>)',
+            lambda match: match.group(1) + "\\n  " + alternates,
+            page,
+            count=1,
+            flags=re.I,
+        )
+
+        page = re.sub(
+            r'(<meta\\b[^>]*name=["\\']description["\\'][^>]*content=["\\'])[^"\\']*(["\\'][^>]*>)',
+            lambda match: match.group(1) + esc(description) + match.group(2),
+            page,
+            count=1,
+            flags=re.I,
+        )
+        for selector, value in (
+            ("property", "og:title", article_title),
+            ("property", "og:description", description),
+            ("property", "og:url", canonical),
+            ("property", "og:image", image_url),
+            ("property", "og:image:alt", image_alt),
+            ("property", "og:locale", "en_US"),
+            ("name", "twitter:title", article_title),
+            ("name", "twitter:description", description),
+            ("name", "twitter:image", image_url),
+        ):
+            page = _replace_meta_content(page, selector, value[0], value[1]) if False else page
+            page = _replace_meta_content(page, selector, value, value)
+        page = re.sub(
+            r'(<meta\\b[^>]*name=["\\']author["\\'][^>]*content=["\\'])[^"\\']*(["\\'][^>]*>)',
+            r'\\1SSS Robotics\\2',
+            page,
+            count=1,
+            flags=re.I,
+        )
+
+        blog_schema = {
+            "@context": "https://schema.org",
+            "@type": "BlogPosting",
+            "mainEntityOfPage": {"@type": "WebPage", "@id": canonical},
+            "headline": title,
+            "description": description,
+            "image": [image_url],
+            "datePublished": published_time,
+            "dateModified": modified_time or published_time,
+            "inLanguage": "en",
+            "author": {"@type": "Organization", "name": "SSS Robotics", "url": SITE_URL + "/en/"},
+            "publisher": {
+                "@type": "Organization",
+                "@id": SITE_URL + "/#organization",
+                "name": "SSS Robotics",
+                "url": SITE_URL + "/",
+            },
+        }
+        breadcrumb_schema = {
+            "@context": "https://schema.org",
+            "@type": "BreadcrumbList",
+            "itemListElement": [
+                {"@type": "ListItem", "position": 1, "name": "Home", "item": SITE_URL + "/en/"},
+                {"@type": "ListItem", "position": 2, "name": "Technical Archive", "item": SITE_URL + "/en/archive/"},
+                {"@type": "ListItem", "position": 3, "name": title},
+            ],
+        }
+        schemas = iter((blog_schema, breadcrumb_schema))
+        page = re.sub(
+            r'<script\\b[^>]*type=["\\']application/ld\\+json["\\'][^>]*>.*?</script>',
+            lambda _match: '<script type="application/ld+json">'
+            + json.dumps(next(schemas), ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+            + "</script>",
+            page,
+            count=2,
+            flags=re.I | re.S,
+        )
+
+        page = re.sub(
+            r'(<li\\s+aria-current=["\\']page["\\']>).*?(</li>)',
+            lambda match: match.group(1) + esc(title) + match.group(2),
+            page,
+            count=1,
+            flags=re.I | re.S,
+        )
+        page = re.sub(
+            r'(<h1\\s+class=["\\']article-title["\\']>).*?(</h1>)',
+            lambda match: match.group(1) + esc(title) + match.group(2),
+            page,
+            count=1,
+            flags=re.I | re.S,
+        )
+        page = re.sub(
+            r'<span class="category">.*?</span>',
+            '<span class="category">TECHNICAL DOCUMENTATION</span>',
+            page,
+            count=1,
+            flags=re.I | re.S,
+        )
+        page = re.sub(
+            r'<time\\b[^>]*>.*?</time>',
+            f'<time datetime="{esc(published_time[:10])}">ENGLISH EDITION · {pretty_date}</time>',
+            page,
+            count=1,
+            flags=re.I | re.S,
+        )
+        page = re.sub(
+            r'<p class="article-path">.*?</p>',
+            f'<p class="article-path">Original Korean edition: {esc(str(post.get("date") or published_time[:10]))} · English translation</p>',
+            page,
+            count=1,
+            flags=re.I | re.S,
+        )
+
+        source_note = (
+            '<div class="en-source-note"><strong>Original Korean article</strong>'
+            f'<p>{esc(str(post.get("title") or ""))}</p>'
+            f'<a href="{esc(korean_url)}">Read the Korean edition ↗</a></div>'
+        )
+        article_pattern = re.compile(
+            r'(<article\\s+class=["\\']markdown-body en-markdown["\\']>).*?(</article>)',
+            re.I | re.S,
+        )
+        if not article_pattern.search(page):
+            raise RuntimeError(f"English article shell has no article body container: {page_id}")
+        page = article_pattern.sub(
+            lambda match: match.group(1) + "\\n" + markdown_html + "\\n" + source_note + "\\n" + match.group(2),
+            page,
+            count=1,
+        )
+        page = page.replace(
+            '<!-- SSS_ROBOTICS_DEFER_WEB_FONTS -->',
+            ENGLISH_TRANSLATION_MARKER + '\\n<!-- SSS_ROBOTICS_DEFER_WEB_FONTS -->',
+            1,
+        )
+        validate_blogposting_page(page, canonical=canonical, english_url=canonical)
+
+        output_path = resolve_site_page_file(site_root, english_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(page, encoding="utf-8", newline="\\n")
+        active_generated_files.add(output_path.resolve())
+        generated += 1
+        print(f"[EN] generated English article: {english_path}")
+
+    # Remove only pages positively identified as machine-translated output and no
+    # longer represented by an active translation. Hand-written English articles remain.
+    en_archive_root = Path(site_root) / "en" / "archive"
+    if en_archive_root.is_dir():
+        for old_page in en_archive_root.glob("*/index.html"):
+            if old_page.resolve() in active_generated_files:
+                continue
+            try:
+                old_text = old_page.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if ENGLISH_TRANSLATION_MARKER not in old_text:
+                continue
+            old_page.unlink()
+            try:
+                old_page.parent.rmdir()
+            except OSError:
+                pass
+            print(f"[EN] removed inactive generated translation: {old_page.relative_to(site_root).as_posix()}")
+    return generated
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--site-dir", default="pages-site")
@@ -2249,7 +2594,26 @@ def main():
 
     template = template_path.read_text(encoding="utf-8")
     optimize_site_brand_assets(root)
+    # First allocate stable Korean URLs, then attach only successful cached translations.
+    ENGLISH_ARTICLE_PATHS.clear()
+    ENGLISH_ARTICLE_PATHS.update(MANUAL_ENGLISH_ARTICLE_PATHS)
     slug_by_id = load_or_create_article_slugs(root, index["posts"])
+    english_translations = load_english_translation_cache(root, index["posts"])
+    manual_paths = set(MANUAL_ENGLISH_ARTICLE_PATHS.values())
+    for post in index["posts"]:
+        page_id = safe_slug(post.get("notion_page_id"))
+        if page_id in MANUAL_ENGLISH_ARTICLE_PATHS or page_id not in english_translations:
+            continue
+        korean_slug = slug_by_id.get(page_id)
+        if not korean_slug:
+            continue
+        english_path = f"/en/archive/{korean_slug}/"
+        if english_path in manual_paths:
+            english_path = f"/en/archive/{korean_slug}-{page_id[:6]}/"
+        ENGLISH_ARTICLE_PATHS[page_id] = english_path
+    # Persist reciprocal English paths in seo-slugs.json for every translated article.
+    slug_by_id = load_or_create_article_slugs(root, index["posts"])
+    ENGLISH_STATIC_PATHS[:] = ["/en/", "/en/archive/", *ENGLISH_ARTICLE_PATHS.values()]
     # Public copy overrides affect only generated display metadata. Stable SEO slugs
     # are resolved first and remain unchanged; Notion source records are untouched.
     index["posts"] = apply_public_post_overrides(index["posts"])
@@ -2462,6 +2826,13 @@ def main():
         urls.add(canonical)
         generated += 1
 
+    # Render new English article pages from durable translation cache before validating
+    # their reciprocal hreflang links and rebuilding the English archive collection.
+    english_generated = render_english_translation_pages(
+        root, available_posts, slug_by_id, english_translations, post_id_by_path
+    )
+    print(f"[EN] machine-translated article pages generated: {english_generated}")
+
     for name in ("about.html", "projects.html", "contact.html"):
         if (root / name).is_file():
             urls.add(f"{SITE_URL}/{name}")
@@ -2586,9 +2957,20 @@ def main():
     for korean_path in KOREAN_STATIC_PATHS:
         lastmods[SITE_URL + korean_path] = KOREAN_RELEASE_DATE
 
-    # English pages were published with this release; Notion article URLs use source edit dates.
-    for english_path in ENGLISH_STATIC_PATHS:
+    # English home/archive use the static-page release date. Individual English
+    # article URLs use their original Notion publication/update dates.
+    for english_path in ("/en/", "/en/archive/"):
         lastmods[SITE_URL + english_path] = ENGLISH_RELEASE_DATE
+    for post in available_posts:
+        page_id = safe_slug(post.get("notion_page_id"))
+        english_path = ENGLISH_ARTICLE_PATHS.get(page_id)
+        if not english_path:
+            continue
+        english_lastmod = normalize_iso_datetime(
+            post.get("last_edited_time"), str(post.get("date", ""))
+        )[:10]
+        if english_lastmod:
+            lastmods[SITE_URL + english_path] = english_lastmod
 
     # Sitemap: unique canonical URLs + lastmod where a real source date exists.
     sitemap_root = ET.Element("urlset", {"xmlns": "http://www.sitemaps.org/schemas/sitemap/0.9"})
