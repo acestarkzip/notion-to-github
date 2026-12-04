@@ -89,6 +89,44 @@ def extract_response_text(payload: dict[str, Any]) -> str:
     return "\n".join(parts).strip()
 
 
+class OpenAIQuotaError(RuntimeError):
+    """Non-retryable API billing or project-usage limit error."""
+
+
+def openai_error_details(response: requests.Response) -> tuple[str, str, str]:
+    """Extract safe, useful error metadata without logging request headers or secrets."""
+    try:
+        payload = response.json()
+    except (ValueError, requests.JSONDecodeError):
+        payload = {}
+    error = payload.get("error", {}) if isinstance(payload, dict) else {}
+    if not isinstance(error, dict):
+        error = {}
+    code = str(error.get("code") or "")
+    error_type = str(error.get("type") or "")
+    message = str(error.get("message") or getattr(response, "text", "") or "")
+    message = re.sub(r"\\s+", " ", message).strip()[:600]
+    return code, error_type, message
+
+
+def is_openai_quota_error(code: str, error_type: str, message: str) -> bool:
+    """Distinguish exhausted billing/usage quota from temporary request-rate limits."""
+    values = " ".join((code, error_type, message)).lower()
+    return any(
+        marker in values
+        for marker in (
+            "insufficient_quota",
+            "billing_hard_limit",
+            "billing_not_active",
+            "quota_exceeded",
+            "exceeded your current quota",
+            "billing limit",
+        )
+    )
+
+
+
+
 def request_translation(
     api_key: str,
     model: str,
@@ -167,18 +205,44 @@ def request_translation(
             time.sleep(delay)
             continue
 
-        if response.status_code == 429 or 500 <= response.status_code < 600:
+        if response.status_code == 429:
+            error_code, error_type, error_message = openai_error_details(response)
+            print(
+                f"[TRANSLATE] HTTP 429 type={error_type or 'unknown'} "
+                f"code={error_code or 'unknown'}: {error_message or 'No error message returned.'}",
+                flush=True,
+            )
+            if is_openai_quota_error(error_code, error_type, error_message):
+                raise OpenAIQuotaError(
+                    "OpenAI API usage quota/billing limit was reached "
+                    f"(code={error_code or error_type or 'unknown'}). "
+                    "Check the API project's Billing and Usage limits; retrying cannot clear this limit."
+                )
             if attempt == 3:
-                response.raise_for_status()
+                raise requests.HTTPError(
+                    f"OpenAI API rate limit persisted after retries "
+                    f"(code={error_code or 'unknown'}): {error_message}",
+                    response=response,
+                )
             retry_after = response.headers.get("Retry-After")
             try:
-                delay = float(retry_after) if retry_after else min(2 ** (attempt + 1), 30)
+                delay = float(retry_after) if retry_after else min(5 * (2 ** attempt), 45)
             except ValueError:
-                delay = min(2 ** (attempt + 1), 30)
-            delay = max(1, min(delay, 60))
+                delay = min(5 * (2 ** attempt), 45)
+            delay = max(2, min(delay, 90))
             print(
-                f"[TRANSLATE] API returned {response.status_code}; "
-                f"retry {attempt + 1}/3 in {delay:.0f}s",
+                f"[TRANSLATE] temporary rate limit; retry {attempt + 1}/3 in {delay:.0f}s",
+                flush=True,
+            )
+            time.sleep(delay)
+            continue
+
+        if 500 <= response.status_code < 600:
+            if attempt == 3:
+                response.raise_for_status()
+            delay = min(5 * (2 ** attempt), 45)
+            print(
+                f"[TRANSLATE] API returned {response.status_code}; retry {attempt + 1}/3 in {delay}s",
                 flush=True,
             )
             time.sleep(delay)
@@ -241,6 +305,12 @@ def _translate_one(post: dict[str, Any], cache_root: Path,
     )
     temporary.replace(cache_path)
     print(f"[TRANSLATE] complete {page_id}: {title}", flush=True)
+    try:
+        interval = float(os.environ.get("OPENAI_TRANSLATION_MIN_INTERVAL_SECONDS", "3"))
+    except ValueError:
+        interval = 3.0
+    if interval > 0:
+        time.sleep(min(interval, 30.0))
     return page_id, title
 
 
@@ -265,9 +335,9 @@ def translate_site(site_root: Path) -> tuple[int, int, int]:
 
     model = os.environ.get("OPENAI_TRANSLATION_MODEL", DEFAULT_MODEL).strip() or DEFAULT_MODEL
     try:
-        workers = int(os.environ.get("OPENAI_TRANSLATION_WORKERS", "3"))
+        workers = int(os.environ.get("OPENAI_TRANSLATION_WORKERS", "1"))
     except ValueError:
-        workers = 3
+        workers = 1
     workers = max(1, min(workers, 6))
 
     cache_root = site_root / ".translations" / "en"
@@ -370,13 +440,27 @@ def translate_site(site_root: Path) -> tuple[int, int, int]:
                 try:
                     future.result()
                     translated_count += 1
+                except OpenAIQuotaError as exc:
+                    failed_count += 1
+                    print(
+                        f"::error::OpenAI API quota/billing limit for {page_id}: {exc}",
+                        flush=True,
+                    )
+                    if fatal_error is None:
+                        fatal_error = str(exc) + " English translation stopped; the Korean archive can still be published."
+                        for other in futures:
+                            if other is not future:
+                                other.cancel()
                 except requests.HTTPError as exc:
                     failed_count += 1
                     response = getattr(exc, "response", None)
                     status = response.status_code if response is not None else None
+                    details = openai_error_details(response) if response is not None else ("", "", "")
+                    code, error_type, message = details
                     print(
                         f"::warning::OpenAI translation request failed for {page_id} "
-                        f"(HTTP {status}): {exc}",
+                        f"(HTTP {status}; type={error_type or 'unknown'}; "
+                        f"code={code or 'unknown'}): {message or exc}",
                         flush=True,
                     )
                     if status in {400, 401, 403, 404} and fatal_error is None:
