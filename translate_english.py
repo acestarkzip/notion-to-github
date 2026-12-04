@@ -128,6 +128,80 @@ def is_openai_quota_error(code: str, error_type: str, message: str) -> bool:
 
 
 
+class OpenAIRateLimitDeferred(RuntimeError):
+    """Stop the current translation batch until a model rate-limit window resets."""
+
+    def __init__(self, wait_seconds: float | None, detail: str):
+        self.wait_seconds = wait_seconds
+        self.detail = detail
+        wait_text = (
+            f" Retry after approximately {wait_seconds / 60:.1f} minutes."
+            if wait_seconds is not None
+            else ""
+        )
+        super().__init__(detail + wait_text)
+
+
+def parse_retry_after_message(message: str) -> float | None:
+    """Read durations such as '13h57m38.88s' or '28m48s' from API errors."""
+    match = re.search(
+        r"try again in\s+(?:(\d+(?:\.\d+)?)h)?"
+        r"(?:(\d+(?:\.\d+)?)m)?"
+        r"(?:(\d+(?:\.\d+)?)s)?",
+        str(message or ""),
+        flags=re.I,
+    )
+    if not match:
+        return None
+    hours, minutes, seconds = match.groups()
+    if not any((hours, minutes, seconds)):
+        return None
+    return (
+        float(hours or 0) * 3600
+        + float(minutes or 0) * 60
+        + float(seconds or 0)
+    )
+
+
+def deferred_rate_limit_wait(
+    code: str,
+    message: str,
+    retry_after_header: str | None = None,
+) -> float | None:
+    """Return the reset wait for long model buckets; None means a short retry is OK."""
+    if str(code or "").lower() != "rate_limit_exceeded":
+        return None
+
+    body_wait = parse_retry_after_message(message)
+    bucket_text = str(message or "").lower()
+    long_window_bucket = any(
+        marker in bucket_text
+        for marker in (
+            "requests per day",
+            "requests per day (rpd)",
+            "tokens per min",
+            "tokens per minute",
+            "tokens per day",
+            "requests per month",
+        )
+    )
+    header_wait = None
+    try:
+        if retry_after_header:
+            header_wait = float(retry_after_header)
+    except (TypeError, ValueError):
+        header_wait = None
+
+    if long_window_bucket or (body_wait is not None and body_wait > 60):
+        waits = [value for value in (body_wait, header_wait) if value is not None]
+        return max(waits) if waits else None
+    if header_wait is not None and header_wait > 60:
+        return header_wait
+    return None
+
+
+
+
 def request_translation(
     api_key: str,
     model: str,
@@ -219,18 +293,30 @@ def request_translation(
                     f"(code={error_code or error_type or 'unknown'}). "
                     "Check the API project's Billing and Usage limits; retrying cannot clear this limit."
                 )
+            retry_after = response.headers.get("Retry-After")
+            deferred_wait = deferred_rate_limit_wait(
+                error_code,
+                error_message,
+                retry_after_header=retry_after,
+            )
+            if deferred_wait is not None:
+                raise OpenAIRateLimitDeferred(
+                    deferred_wait,
+                    f"OpenAI model rate-limit window is exhausted "
+                    f"(type={error_type or 'unknown'}, code={error_code or 'unknown'}): "
+                    f"{error_message}",
+                )
             if attempt == 3:
                 raise requests.HTTPError(
                     f"OpenAI API rate limit persisted after retries "
                     f"(code={error_code or 'unknown'}): {error_message}",
                     response=response,
                 )
-            retry_after = response.headers.get("Retry-After")
             try:
                 delay = float(retry_after) if retry_after else min(5 * (2 ** attempt), 45)
             except ValueError:
                 delay = min(5 * (2 ** attempt), 45)
-            delay = max(2, min(delay, 90))
+            delay = max(2, min(delay, 60))
             print(
                 f"[TRANSLATE] temporary rate limit; retry {attempt + 1}/3 in {delay:.0f}s",
                 flush=True,
@@ -449,9 +535,27 @@ def translate_site(site_root: Path) -> tuple[int, int, int]:
                     )
                     if fatal_error is None:
                         fatal_error = str(exc) + " English translation stopped; the Korean archive can still be published."
-                        for other in futures:
-                            if other is not future:
-                                other.cancel()
+                    for other in futures:
+                        if other is not future:
+                            other.cancel()
+                    break
+                except OpenAIRateLimitDeferred as exc:
+                    failed_count += 1
+                    wait_text = (
+                        f"retry window about {exc.wait_seconds / 60:.1f} minutes"
+                        if exc.wait_seconds is not None
+                        else "retry window not provided"
+                    )
+                    print(
+                        f"::warning::OpenAI rate-limit bucket exhausted for {page_id}; "
+                        f"stopping this translation batch ({wait_text}). "
+                        f"Completed cache entries will still be published. {exc.detail}",
+                        flush=True,
+                    )
+                    for other in futures:
+                        if other is not future:
+                            other.cancel()
+                    break
                 except requests.HTTPError as exc:
                     failed_count += 1
                     response = getattr(exc, "response", None)
@@ -482,7 +586,8 @@ def translate_site(site_root: Path) -> tuple[int, int, int]:
 
     print(
         f"[TRANSLATE] model={model}; new_or_updated={translated_count}; "
-        f"unchanged_cache={cached_count}; failed={failed_count}",
+        f"unchanged_cache={cached_count}; failed={failed_count}; "
+        f"pending_total={len(pending)}",
         flush=True,
     )
     if fatal_error:
