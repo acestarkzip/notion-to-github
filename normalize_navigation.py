@@ -29,6 +29,19 @@ ALTERNATE_RE = re.compile(
 
 
 VISITOR_COUNTER_MARKER = 'data-sss-visitor-counter="true"'
+STYLE_CACHE_VERSION = "20261204-visitor-counter-v1"
+
+
+def bump_style_asset_version(document: str) -> str:
+    """Bust cached stylesheet URLs after shared CSS changes."""
+    return re.sub(
+        r"""((?:\.\./|/|\.\/)*css/style\.css)\?v=[^"']+""",
+        lambda match: match.group(1) + "?v=" + STYLE_CACHE_VERSION,
+        document,
+        flags=re.IGNORECASE,
+    )
+
+
 VISITOR_COUNTER_SCRIPT = (
     '<script src="/js/visitor-counter.js?v=20261204-v1" defer '
     + VISITOR_COUNTER_MARKER
@@ -120,8 +133,8 @@ def normalize_document(path: Path, site_root: Path) -> bool:
     except (OSError, UnicodeError) as exc:
         raise RuntimeError(f"Cannot read {path}: {exc}") from exc
 
-    updated = original
-    if NAV_RE.search(original):
+    updated = bump_style_asset_version(original)
+    if NAV_RE.search(updated):
         relative = path.relative_to(site_root)
         language = _language(original, relative)
         canonical = _canonical_url(original, relative)
