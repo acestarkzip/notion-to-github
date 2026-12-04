@@ -28,6 +28,29 @@ ALTERNATE_RE = re.compile(
 )
 
 
+VISITOR_COUNTER_MARKER = 'data-sss-visitor-counter="true"'
+VISITOR_COUNTER_SCRIPT = (
+    '<script src="/js/visitor-counter.js?v=20261204-v1" defer '
+    + VISITOR_COUNTER_MARKER
+    + '></script>'
+)
+
+
+def inject_visitor_counter_script(document: str) -> str:
+    """Load the first-party visitor counter once on every public HTML page."""
+    if VISITOR_COUNTER_MARKER in document:
+        return document
+    if not re.search(r"</body\\s*>", document, flags=re.IGNORECASE):
+        return document
+    return re.sub(
+        r"</body\\s*>",
+        lambda match: VISITOR_COUNTER_SCRIPT + "\\n" + match.group(0),
+        document,
+        count=1,
+        flags=re.IGNORECASE,
+    )
+
+
 def _canonical_url(document: str, path: Path) -> str:
     match = CANONICAL_RE.search(document)
     if match:
@@ -97,22 +120,22 @@ def normalize_document(path: Path, site_root: Path) -> bool:
     except (OSError, UnicodeError) as exc:
         raise RuntimeError(f"Cannot read {path}: {exc}") from exc
 
-    if not NAV_RE.search(original):
-        return False
+    updated = original
+    if NAV_RE.search(original):
+        relative = path.relative_to(site_root)
+        language = _language(original, relative)
+        canonical = _canonical_url(original, relative)
+        canonical_path = urlsplit(canonical).path or "/"
+        is_archive = canonical_path.startswith("/archive/") or canonical_path.startswith("/en/archive/")
+        alternates = _alternate_targets(original)
+        default_target = "/en/" if language == "ko" else "/"
+        language_target = alternates.get("en" if language == "ko" else "ko", default_target)
+        nav = build_navigation(language, is_archive, language_target)
+        updated = NAV_RE.sub(lambda _match: nav, updated, count=1)
 
-    relative = path.relative_to(site_root)
-    language = _language(original, relative)
-    canonical = _canonical_url(original, relative)
-    canonical_path = urlsplit(canonical).path or "/"
-    is_archive = canonical_path.startswith("/archive/") or canonical_path.startswith("/en/archive/")
-    alternates = _alternate_targets(original)
-    default_target = "/en/" if language == "ko" else "/"
-    language_target = alternates.get("en" if language == "ko" else "ko", default_target)
-    nav = build_navigation(language, is_archive, language_target)
-    updated = NAV_RE.sub(lambda _match: nav, original, count=1)
-
+    updated = inject_visitor_counter_script(updated)
     if updated != original:
-        path.write_text(updated, encoding="utf-8", newline="\n")
+        path.write_text(updated, encoding="utf-8", newline="\\n")
         return True
     return False
 
