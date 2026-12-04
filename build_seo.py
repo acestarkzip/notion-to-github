@@ -841,15 +841,15 @@ def update_english_homepage_cards(site_root, posts, translations):
 
     existing_html = content[start:end]
     existing_cards = re.findall(
-        r"<a\b(?=[^>]*\bclass=['\\"][^'\\"]*\ben-article-card\b)[^>]*>.*?</a>",
+        r'<a\b(?=[^>]*\bclass="[^"]*\ben-article-card\b)[^>]*>.*?</a>',
         existing_html,
         flags=re.I | re.S,
     )
     manual_paths = set(MANUAL_ENGLISH_ARTICLE_PATHS.values())
     cards = []
     for card in existing_cards:
-        opening = re.search(r"<a\b[^>]*>", card, flags=re.I | re.S)
-        href = re.search(r"\bhref=['\\"]([^'\\"]+)['\\"]", opening.group(0), flags=re.I) if opening else None
+        opening = re.search(r'<a\b[^>]*>', card, flags=re.I | re.S)
+        href = re.search(r'\bhref="([^"]+)"', opening.group(0), flags=re.I) if opening else None
         if not href:
             continue
         path = urlsplit(href.group(1)).path
@@ -858,11 +858,11 @@ def update_english_homepage_cards(site_root, posts, translations):
         if path not in manual_paths:
             continue
         meta = re.search(
-            r"<span\b[^>]*class=['\\"][^'\\"]*\ben-card-meta\b[^'\\"]*['\\"]>(.*?)</span>",
+            r'<span\b[^>]*class="[^"]*\ben-card-meta\b[^"]*">(.*?)</span>',
             card,
             flags=re.I | re.S,
         )
-        date_match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", meta.group(1) if meta else "")
+        date_match = re.search(r'\b(\d{4}-\d{2}-\d{2})\b', meta.group(1) if meta else "")
         if not date_match:
             continue
         cards.append({
@@ -935,6 +935,7 @@ def update_english_homepage_cards(site_root, posts, translations):
         f"from {len(cards)} available English articles"
     )
     return len(selected)
+
 
 
 def start_marker_index(content, marker):
