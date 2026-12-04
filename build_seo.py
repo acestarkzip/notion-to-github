@@ -820,6 +820,123 @@ def update_english_archive_page_html(site_root, posts, translations):
     return len(cards)
 
 
+
+def update_english_homepage_cards(site_root, posts, translations):
+    """Show the five newest available English articles on the English homepage."""
+    home_path = Path(site_root) / "en" / "index.html"
+    if not home_path.is_file():
+        raise RuntimeError(f"Missing English homepage: {home_path}")
+
+    content = home_path.read_text(encoding="utf-8")
+    start_marker = "<!-- SSS_ENGLISH_HOME_LIBRARY_START -->"
+    end_marker = "<!-- SSS_ENGLISH_HOME_LIBRARY_END -->"
+    if content.count(start_marker) != 1 or content.count(end_marker) != 1:
+        raise RuntimeError(
+            "en/index.html must contain exactly one SSS_ENGLISH_HOME_LIBRARY_START/END marker pair"
+        )
+    start = content.index(start_marker) + len(start_marker)
+    end = content.index(end_marker)
+    if end < start:
+        raise RuntimeError("English homepage library markers are reversed")
+
+    existing_html = content[start:end]
+    existing_cards = re.findall(
+        r"<a\\b(?=[^>]*\\bclass=['\\\"][^'\\\"]*\\ben-article-card\\b)[^>]*>.*?</a>",
+        existing_html,
+        flags=re.I | re.S,
+    )
+    manual_paths = set(MANUAL_ENGLISH_ARTICLE_PATHS.values())
+    cards = []
+    for card in existing_cards:
+        opening = re.search(r"<a\\b[^>]*>", card, flags=re.I | re.S)
+        href = re.search(r"\\bhref=['\\\"]([^'\\\"]+)['\\\"]", opening.group(0), flags=re.I) if opening else None
+        if not href:
+            continue
+        path = urlsplit(href.group(1)).path
+        if not path.endswith("/"):
+            path += "/"
+        if path not in manual_paths:
+            continue
+        meta = re.search(
+            r"<span\\b[^>]*class=['\\\"][^'\\\"]*\\ben-card-meta\\b[^'\\\"]*['\\\"]>(.*?)</span>",
+            card,
+            flags=re.I | re.S,
+        )
+        date_match = re.search(r"\\b(\\d{4}-\\d{2}-\\d{2})\\b", meta.group(1) if meta else "")
+        if not date_match:
+            continue
+        cards.append({
+            "date": date_match.group(1),
+            "html": card,
+            "path": path,
+        })
+
+    for post in posts:
+        page_id = safe_slug(post.get("notion_page_id"))
+        if page_id in MANUAL_ENGLISH_ARTICLE_PATHS:
+            continue
+        translation = translations.get(page_id)
+        english_path = ENGLISH_ARTICLE_PATHS.get(page_id)
+        if not translation or not english_path:
+            continue
+
+        raw_date = (
+            normalize_iso_datetime(post.get("date"))
+            or normalize_iso_datetime(post.get("created_time"))
+        )
+        date_value = raw_date[:10]
+        try:
+            date_cls.fromisoformat(date_value)
+        except (TypeError, ValueError):
+            print(f"[WARN] English homepage card skipped because date is invalid: {page_id}")
+            continue
+
+        title = str(translation.get("title") or "").strip()
+        description = trim_description(translation.get("description"), 155)
+        if not title or not description:
+            continue
+
+        tags = [
+            tag for tag in notion_tag_names(post)
+            if tag and not re.search(r"[가-힣]", tag)
+        ][:4]
+        category = " / ".join(tag.upper() for tag in tags[:3]) or "TECHNICAL DOCUMENTATION"
+        meta = f"{category} · {date_value}"
+        card = (
+            f'<a class="en-article-card" href="{esc(english_path)}">'
+            f'<span class="en-card-meta">{esc(meta)}</span>'
+            f'<h3>{esc(title)}</h3>'
+            f'<p>{esc(description)}</p>'
+            '<span class="en-card-link">READ ARTICLE ↗</span>'
+            '</a>'
+        )
+        cards.append({
+            "date": date_value,
+            "html": card,
+            "path": english_path,
+        })
+
+    cards.sort(
+        key=lambda item: (item["date"], item["path"]),
+        reverse=True,
+    )
+    selected = cards[:5]
+    rendered_cards = "\\n".join(item["html"] for item in selected)
+    updated = (
+        content[:start]
+        + "\\n"
+        + rendered_cards
+        + "\\n"
+        + content[end:]
+    )
+    home_path.write_text(updated, encoding="utf-8", newline="\\n")
+    print(
+        f"[EN] wrote {len(selected)} latest English homepage cards "
+        f"from {len(cards)} available English articles"
+    )
+    return len(selected)
+
+
 def start_marker_index(content, marker):
     """Return the first character after a unique marker."""
     if content.count(marker) != 1:
@@ -3082,6 +3199,10 @@ def main():
         root, available_posts, english_translations
     )
     print(f"[EN] visible English archive cards: {english_archive_card_count}")
+    english_home_card_count = update_english_homepage_cards(
+        root, available_posts, english_translations
+    )
+    print(f"[EN] visible English homepage cards: {english_home_card_count}")
 
     for name in ("about.html", "projects.html", "contact.html"):
         if (root / name).is_file():
