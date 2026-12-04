@@ -13,6 +13,7 @@ import json
 import os
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -401,9 +402,56 @@ def _translate_one(post: dict[str, Any], cache_root: Path,
     return page_id, title
 
 
-def translate_site(site_root: Path) -> tuple[int, int, int]:
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+BACKOFF_FILENAME = ".openai-rate-limit-backoff.json"
 
+
+def read_rate_limit_backoff(cache_root: Path) -> dict[str, Any] | None:
+    """Skip future requests until the API-provided rate-limit reset time."""
+    marker = cache_root / BACKOFF_FILENAME
+    if not marker.is_file():
+        return None
+    try:
+        payload = json.loads(marker.read_text(encoding="utf-8"))
+        reset_at = datetime.fromisoformat(
+            str(payload.get("not_before_utc") or "").replace("Z", "+00:00")
+        )
+        if reset_at.tzinfo is None:
+            reset_at = reset_at.replace(tzinfo=timezone.utc)
+    except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        marker.unlink(missing_ok=True)
+        return None
+    now = datetime.now(timezone.utc)
+    if reset_at <= now:
+        marker.unlink(missing_ok=True)
+        print("[TRANSLATE] saved OpenAI rate-limit backoff expired; resuming translations.", flush=True)
+        return None
+    return payload
+
+
+def write_rate_limit_backoff(cache_root: Path, wait_seconds: float | None, detail: str) -> None:
+    """Persist cooldown in the hidden Pages cache so later workflows do not hammer 429."""
+    delay = max(60.0, float(wait_seconds or 300.0))
+    reset_at = datetime.now(timezone.utc) + timedelta(seconds=delay)
+    payload = {
+        "not_before_utc": reset_at.isoformat(timespec="seconds"),
+        "reason": "OpenAI model rate limit",
+        "detail": re.sub(r"\\s+", " ", str(detail or "")).strip()[:1000],
+    }
+    marker = cache_root / BACKOFF_FILENAME
+    temporary = marker.with_suffix(".tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\\n",
+        encoding="utf-8",
+    )
+    temporary.replace(marker)
+    print(
+        f"[TRANSLATE] persisted rate-limit cooldown until {payload['not_before_utc']} UTC",
+        flush=True,
+    )
+
+
+
+def translate_site(site_root: Path) -> tuple[int, int, int]:
     index_path = site_root / "TIL" / "blog-index.json"
     if not index_path.is_file():
         raise SystemExit(f"Missing Notion archive index: {index_path}")
@@ -429,6 +477,16 @@ def translate_site(site_root: Path) -> tuple[int, int, int]:
 
     cache_root = site_root / ".translations" / "en"
     cache_root.mkdir(parents=True, exist_ok=True)
+    backoff = read_rate_limit_backoff(cache_root)
+    if backoff:
+        print(
+            f"::warning::Skipping OpenAI translation until "
+            f"{backoff.get('not_before_utc')} UTC because the saved model rate limit has not reset. "
+            "Cached English pages and Korean publishing will continue.",
+            flush=True,
+        )
+        return 0, 0, 0
+
     translated_count = 0
     cached_count = 0
     failed_count = 0
@@ -510,88 +568,80 @@ def translate_site(site_root: Path) -> tuple[int, int, int]:
     )
 
     fatal_error = None
-    if pending:
-        with ThreadPoolExecutor(
-            max_workers=workers,
-            thread_name_prefix="sss-english-translation",
-        ) as executor:
-            futures = {
-                executor.submit(
-                    _translate_one, post, cache_root, api_key, model
-                ): post
-                for post in pending
-            }
-            for future in as_completed(futures):
-                post = futures[future]
-                page_id = post["page_id"]
-                try:
-                    future.result()
-                    translated_count += 1
-                except OpenAIQuotaError as exc:
-                    failed_count += 1
-                    print(
-                        f"::error::OpenAI API quota/billing limit for {page_id}: {exc}",
-                        flush=True,
-                    )
-                    if fatal_error is None:
-                        fatal_error = str(exc) + " English translation stopped; the Korean archive can still be published."
-                    for other in futures:
-                        if other is not future:
-                            other.cancel()
-                    break
-                except OpenAIRateLimitDeferred as exc:
-                    failed_count += 1
-                    wait_text = (
-                        f"retry window about {exc.wait_seconds / 60:.1f} minutes"
-                        if exc.wait_seconds is not None
-                        else "retry window not provided"
-                    )
-                    print(
-                        f"::warning::OpenAI rate-limit bucket exhausted for {page_id}; "
-                        f"stopping this translation batch ({wait_text}). "
-                        f"Completed cache entries will still be published. {exc.detail}",
-                        flush=True,
-                    )
-                    for other in futures:
-                        if other is not future:
-                            other.cancel()
-                    break
-                except requests.HTTPError as exc:
-                    failed_count += 1
-                    response = getattr(exc, "response", None)
-                    status = response.status_code if response is not None else None
-                    details = openai_error_details(response) if response is not None else ("", "", "")
-                    code, error_type, message = details
-                    print(
-                        f"::warning::OpenAI translation request failed for {page_id} "
-                        f"(HTTP {status}; type={error_type or 'unknown'}; "
-                        f"code={code or 'unknown'}): {message or exc}",
-                        flush=True,
-                    )
-                    if status in {400, 401, 403, 404} and fatal_error is None:
-                        fatal_error = (
-                            f"OpenAI API configuration/request error (HTTP {status}); "
-                            "English translation stopped. Korean publishing remains enabled."
-                        )
-                        for other in futures:
-                            if other is not future:
-                                other.cancel()
-                except Exception as exc:
-                    failed_count += 1
-                    print(
-                        f"::warning::English translation failed for {page_id}: "
-                        f"{type(exc).__name__}: {exc}",
-                        flush=True,
-                    )
+    rate_limit_stopped = False
+    for post in pending:
+        page_id = post["page_id"]
+        try:
+            _translate_one(post, cache_root, api_key, model)
+            translated_count += 1
+        except OpenAIQuotaError as exc:
+            failed_count += 1
+            fatal_error = (
+                f"OpenAI API quota/billing limit for {page_id}: {exc} "
+                "English translation stopped; cached pages and Korean publishing continue."
+            )
+            print(f"::warning::{fatal_error}", flush=True)
+            break
+        except OpenAIRateLimitDeferred as exc:
+            failed_count += 1
+            rate_limit_stopped = True
+            write_rate_limit_backoff(cache_root, exc.wait_seconds, exc.detail)
+            wait_text = (
+                f"retry window about {exc.wait_seconds / 60:.1f} minutes"
+                if exc.wait_seconds is not None
+                else "retry window not provided"
+            )
+            print(
+                f"::warning::OpenAI rate-limit bucket exhausted for {page_id}; "
+                f"stopping the sequential batch ({wait_text}). "
+                f"Completed cache entries will still be published. {exc.detail}",
+                flush=True,
+            )
+            break
+        except requests.HTTPError as exc:
+            failed_count += 1
+            response = getattr(exc, "response", None)
+            status = response.status_code if response is not None else None
+            details = openai_error_details(response) if response is not None else ("", "", "")
+            code, error_type, message = details
+            print(
+                f"::warning::OpenAI translation request failed for {page_id} "
+                f"(HTTP {status}; type={error_type or 'unknown'}; "
+                f"code={code or 'unknown'}): {message or exc}",
+                flush=True,
+            )
+            if status == 429:
+                rate_limit_stopped = True
+                wait = deferred_rate_limit_wait(code, message)
+                write_rate_limit_backoff(
+                    cache_root,
+                    wait,
+                    message or "OpenAI returned a persistent HTTP 429 rate limit.",
+                )
+                break
+            if status in {400, 401, 403, 404}:
+                fatal_error = (
+                    f"OpenAI API configuration/request error (HTTP {status}); "
+                    "English translation stopped. Cached pages and Korean publishing continue."
+                )
+                break
+        except Exception as exc:
+            failed_count += 1
+            print(
+                f"::warning::English translation failed for {page_id}: "
+                f"{type(exc).__name__}: {exc}",
+                flush=True,
+            )
 
+    skipped_count = max(0, len(pending) - translated_count - failed_count)
     print(
         f"[TRANSLATE] model={model}; new_or_updated={translated_count}; "
         f"unchanged_cache={cached_count}; failed={failed_count}; "
-        f"pending_total={len(pending)}",
+        f"pending_not_attempted={skipped_count}; rate_limit_stopped={rate_limit_stopped}",
         flush=True,
     )
     if fatal_error:
-        raise SystemExit(fatal_error)
+        print(f"::warning::{fatal_error}", flush=True)
     return translated_count, cached_count, failed_count
 
 def main() -> None:
