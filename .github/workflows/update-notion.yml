@@ -13,6 +13,8 @@ on:
       - "privacy_assets.py"
       - "requirements.txt"
       - "indexnow_submit.py"
+      - "normalize_navigation.py"
+      - "tests/test_normalize_navigation.py"
       - ".github/workflows/update-notion.yml"
   schedule:
     # 매일 한국 시간 19:07: 오늘(TODAY) 날짜 속성의 문서 본문을 동기화합니다.
@@ -93,7 +95,7 @@ jobs:
         run: python -m unittest discover -s tests -v
 
       - name: Validate SEO generator and IndexNow syntax
-        run: python -m py_compile build_seo.py indexnow_submit.py
+        run: python -m py_compile build_seo.py indexnow_submit.py normalize_navigation.py
 
       # 예약 시간에 따라 조회 모드를 결정합니다.
       # 일일 실행은 Notion '날짜' 속성 기준, 주간 실행은 last_edited_time 기준,
@@ -672,12 +674,16 @@ jobs:
           set -euo pipefail
           python build_seo.py --site-dir pages-site
 
+      # 5-1) Notion 재생성 페이지까지 포함해 한국어/영어 공통 내비게이션을 정규화합니다.
+      - name: Normalize bilingual navigation across all pages
+        run: python normalize_navigation.py --site-dir pages-site
+
       # 6) TIL, 한국어/영어 아카이브, 슬러그 매핑, 정적 게시물, sitemap/RSS를 스테이징합니다.
       - name: Stage TIL and SEO output; reject Markdown deletions
         shell: bash
         run: |
           set -euo pipefail
-          git -C pages-site add -A -- TIL posts en/index.html en/articles images/articles images/optimized favicon.ico favicon-64.png apple-touch-icon.png index.html seo-slugs.json sitemap.xml rss.xml blog.html
+          git -C pages-site add -A -- TIL posts archive en/archive en/index.html en/articles post.html about.html projects.html contact.html images/articles images/optimized favicon.ico favicon-64.png apple-touch-icon.png index.html seo-slugs.json sitemap.xml rss.xml blog.html
 
           # Markdown 게시글 삭제는 차단합니다. 이름 변경으로 새 글에서 더 이상 참조하지 않는
           # 기존 _assets 미디어 파일은 병합 단계에서 안전하게 정리할 수 있습니다.
