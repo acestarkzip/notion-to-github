@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Normalize SSS Robotics navigation across home, archive, and article HTML pages.
 
-Runs after build_seo.py in the Notion -> GitHub Pages deployment. Only the primary
-navigation is replaced; article bodies, metadata, breadcrumbs, and source Markdown
-remain untouched.
+Runs after build_seo.py. Only generated article navigation may be replaced.
+Hand-maintained navigation and stylesheet versions belong to the site repository.
 """
 from __future__ import annotations
 
@@ -29,19 +28,6 @@ ALTERNATE_RE = re.compile(
 
 
 VISITOR_COUNTER_MARKER = 'data-sss-visitor-counter="true"'
-STYLE_CACHE_VERSION = "20261204-visitor-counter-v1"
-
-
-def bump_style_asset_version(document: str) -> str:
-    """Bust cached stylesheet URLs after shared CSS changes."""
-    return re.sub(
-        r"""((?:\.\./|/|\.\/)*css/style\.css)\?v=[^"']+""",
-        lambda match: match.group(1) + "?v=" + STYLE_CACHE_VERSION,
-        document,
-        flags=re.IGNORECASE,
-    )
-
-
 VISITOR_COUNTER_SCRIPT = (
     '<script src="/js/visitor-counter.js?v=20261204-v1" defer '
     + VISITOR_COUNTER_MARKER
@@ -102,11 +88,11 @@ def build_navigation(language: str, is_archive: bool, language_target: str) -> s
         nav_aria = "Primary navigation"
     else:
         links = [
-            ("/#about", "ABOUT", False),
-            ("/#domains", "DOMAINS", False),
-            ("/#projects", "PROJECTS", False),
-            ("/#blog", "ARCHIVE", is_archive),
-            ("/#contact", "CONTACT", False),
+            ("/#about", "소개", False),
+            ("/#domains", "연구분야", False),
+            ("/#projects", "프로젝트", False),
+            ("/#blog", "아카이브", is_archive),
+            ("/#contact", "문의", False),
         ]
         switch_label, switch_lang, switch_aria = "ENGLISH", "en", "Switch language to English"
         nav_aria = "주 메뉴"
@@ -133,9 +119,15 @@ def normalize_document(path: Path, site_root: Path) -> bool:
     except (OSError, UnicodeError) as exc:
         raise RuntimeError(f"Cannot read {path}: {exc}") from exc
 
-    updated = bump_style_asset_version(original)
-    if NAV_RE.search(updated):
-        relative = path.relative_to(site_root)
+    updated = original
+    relative = path.relative_to(site_root)
+    parts = relative.parts
+    generated_article = (
+        len(parts) == 3 and parts[0] == "archive" and parts[-1] == "index.html"
+    ) or (
+        len(parts) == 4 and parts[:2] == ("en", "archive") and parts[-1] == "index.html"
+    )
+    if generated_article and NAV_RE.search(updated):
         language = _language(original, relative)
         canonical = _canonical_url(original, relative)
         canonical_path = urlsplit(canonical).path or "/"
