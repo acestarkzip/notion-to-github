@@ -22,7 +22,7 @@ class TestSharedNavigation(unittest.TestCase):
             self.assertTrue(normalize_navigation.normalize_document(page, root))
             output = page.read_text(encoding="utf-8")
             self.assertEqual(output.count('class="primary-nav"'), 1)
-            for label in ("ABOUT", "DOMAINS", "PROJECTS", "ARCHIVE", "CONTACT", "ENGLISH"):
+            for label in ("소개", "연구분야", "프로젝트", "아카이브", "문의", "ENGLISH"):
                 self.assertIn(label, output)
             self.assertIn('href="https://www.sssrobotics.com/en/archive/sample-post/"', output)
             self.assertIn('class="active" aria-current="page"', output)
@@ -46,7 +46,7 @@ class TestSharedNavigation(unittest.TestCase):
                 self.assertIn(label, output)
             self.assertIn('href="https://www.sssrobotics.com/archive/sample-post/"', output)
 
-    def test_homepage_archive_item_is_not_marked_active(self):
+    def test_homepage_navigation_is_preserved(self):
         html = '''<html lang="ko"><head><link rel="canonical" href="https://www.sssrobotics.com/"></head>
 <body><nav class="primary-nav"><a>BLOG</a></nav></body></html>'''
         with tempfile.TemporaryDirectory() as temp:
@@ -55,8 +55,22 @@ class TestSharedNavigation(unittest.TestCase):
             page.write_text(html, encoding="utf-8")
             normalize_navigation.normalize_document(page, root)
             output = page.read_text(encoding="utf-8")
-            self.assertIn(">ARCHIVE</a>", output)
+            self.assertIn('<nav class="primary-nav"><a>BLOG</a></nav>', output)
             self.assertNotIn('class="active"', output)
+
+    def test_hand_maintained_navigation_and_css_are_preserved(self):
+        html = '<html><head><link rel="stylesheet" href="/css/style.css?v=latest"></head><body><nav class="primary-nav"><a href="/community/">Community</a><a href="/members/" data-member-auth-link>Login</a></nav></body></html>'
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for relative in ("index.html", "en/index.html", "archive/index.html", "en/archive/index.html", "post.html", "contact.html"):
+                page = root / relative
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text(html, encoding="utf-8")
+                normalize_navigation.normalize_document(page, root)
+                output = page.read_text(encoding="utf-8")
+                self.assertIn('<nav class="primary-nav"><a href="/community/">Community</a><a href="/members/" data-member-auth-link>Login</a></nav>', output)
+                self.assertIn('/css/style.css?v=latest', output)
+                self.assertFalse(normalize_navigation.normalize_document(page, root))
 
     def test_site_scan_includes_korean_and_english_article_pages(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -80,7 +94,7 @@ class TestSharedNavigation(unittest.TestCase):
 
 
 class TestVisitorCounterInjection(unittest.TestCase):
-    def test_stylesheet_cache_version_is_bumped_for_shared_counter_css(self):
+    def test_stylesheet_cache_version_is_preserved(self):
         html = (
             '<html lang="ko"><head>'
             '<link rel="stylesheet" href="/css/style.css?v=20261204-bilingual-parity-v6">'
@@ -95,10 +109,10 @@ class TestVisitorCounterInjection(unittest.TestCase):
             output = page.read_text(encoding="utf-8")
 
         self.assertIn(
-            '/css/style.css?v=20261204-visitor-counter-v1',
+            '/css/style.css?v=20261204-bilingual-parity-v6',
             output,
         )
-        self.assertNotIn("bilingual-parity-v6", output)
+        self.assertNotIn("visitor-counter-v1", output)
 
     def test_counter_script_is_injected_once_on_korean_homepage(self):
         html = '<!doctype html><html lang="ko"><body><footer class="site-footer"></footer></body></html>'
