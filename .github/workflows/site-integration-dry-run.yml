@@ -30,3 +30,9 @@ jobs:
           git -C pages-site add -A
           python site_ownership_guard.py pages-site HEAD
           git -C pages-site diff --cached --stat
+      - name: Install isolated Chromium test runner
+        run: |
+          python -m pip install playwright==1.51.0
+          python -m playwright install --with-deps chromium
+      - name: Browser regression on generated site (no production API writes)
+        run: python tests/browser_smoke.py pages-site
