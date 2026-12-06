@@ -31,6 +31,21 @@ def shell(html, marker):
 def git(root, *args):
     return subprocess.check_output(["git", "-C", str(root), *args])
 
+ARTICLE_PATH = re.compile(r"(?:en/)?archive/[^/]+/index\.html|posts/[0-9a-fA-F-]{32,36}/index\.html")
+GENERATED_MARKERS = {
+    b"<!-- SSS_ROBOTICS_GENERATED_SEO_PAGE -->",
+    b"<!-- SSS_ROBOTICS_AI_TRANSLATED_ENGLISH_PAGE -->",
+    b"<!-- SSS_ROBOTICS_LEGACY_URL_REDIRECT -->",
+}
+
+def generated_article(blob):
+    return any(marker in blob[:512] for marker in GENERATED_MARKERS)
+
+def read_blob(root, revision, path):
+    result = subprocess.run(["git", "-C", str(root), "show", revision + ":" + path],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return result.stdout if result.returncode == 0 else None
+
 def validate(root, base, target=None):
     args = ["diff", "--name-only", "-z", "--no-renames"]
     args += [base, target] if target else ["--cached", base]
@@ -38,6 +53,13 @@ def validate(root, base, target=None):
     for path in filter(None, paths):
         if not allowed(path):
             raise ValueError("Protected site file: " + path)
+        if path not in SHARED and ARTICLE_PATH.fullmatch(path):
+            before = read_blob(root, base, path)
+            after = read_blob(root, target or "", path)
+            if before is not None and not generated_article(before):
+                raise ValueError("Protected manually maintained article: " + path)
+            if after is not None and not generated_article(after):
+                raise ValueError("Missing generated article ownership marker: " + path)
         if path in SHARED:
             before = git(root, "show", base + ":" + path).decode()
             after = git(root, "show", (target or "") + ":" + path).decode()
