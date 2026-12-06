@@ -12,7 +12,7 @@ class TestSiteOwnedNavigation(unittest.TestCase):
             home.write_text(source)
             article = root / "archive/sample/index.html"
             article.parent.mkdir(parents=True)
-            article.write_text('<html lang="ko"><head><link rel="alternate" hreflang="en" href="/en/archive/sample/"></head><body><nav class="primary-nav">old</nav></body></html>')
+            article.write_text('<!-- SSS_ROBOTICS_GENERATED_SEO_PAGE -->\n<html lang="ko"><head><link rel="alternate" hreflang="en" href="/en/archive/sample/"></head><body><nav class="primary-nav">old</nav></body></html>')
             self.assertTrue(n.normalize_document(article, root))
             output = article.read_text()
             self.assertIn("커뮤니티", output)
@@ -28,7 +28,7 @@ class TestSiteOwnedNavigation(unittest.TestCase):
             root = Path(temp)
             page = root / "archive/sample/index.html"
             page.parent.mkdir(parents=True)
-            page.write_text('<nav class="primary-nav">old</nav>')
+            page.write_text('<!-- SSS_ROBOTICS_GENERATED_SEO_PAGE -->\n<nav class="primary-nav">old</nav>')
             with self.assertRaises(FileNotFoundError):
                 n.normalize_document(page, root)
 
@@ -41,7 +41,7 @@ class TestSiteOwnedNavigation(unittest.TestCase):
             home.write_text(source)
             article = root / "en/archive/sample/index.html"
             article.parent.mkdir(parents=True)
-            article.write_text('<html lang="en"><head><link rel="alternate" hreflang="ko" href="/archive/sample/"></head><body><nav class="primary-nav">old</nav></body></html>')
+            article.write_text('<!-- SSS_ROBOTICS_GENERATED_SEO_PAGE -->\n<html lang="en"><head><link rel="alternate" hreflang="ko" href="/archive/sample/"></head><body><nav class="primary-nav">old</nav></body></html>')
             self.assertTrue(n.normalize_document(article, root))
             output = article.read_text()
             self.assertIn("COMMUNITY", output)
@@ -54,3 +54,14 @@ class TestSiteOwnedNavigation(unittest.TestCase):
                 page.write_text(source)
                 self.assertFalse(n.normalize_document(page, root))
                 self.assertEqual(page.read_text(), source)
+
+    def test_unmarked_archive_article_is_untouched(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for relative in ("archive/manual/index.html", "en/archive/manual/index.html"):
+                page = root / relative
+                page.parent.mkdir(parents=True)
+                original = b'<html><nav class="primary-nav">Manual menu</nav></html>\r\n'
+                page.write_bytes(original)
+                self.assertFalse(n.normalize_document(page, root))
+                self.assertEqual(page.read_bytes(), original)

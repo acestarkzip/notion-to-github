@@ -551,6 +551,9 @@ def update_english_article_hreflang(site_root, slug_by_id):
             continue
         korean_url = f"{SITE_URL}/archive/{korean_slug}/"
         content = page_path.read_text(encoding="utf-8")
+        if page_id in MANUAL_ENGLISH_ARTICLE_PATHS:
+            # Manual editions are owned by the website; do not rewrite their UI or metadata.
+            continue
         replacements = {"hreflang": 0, "switch": 0}
 
         def update_link(match):
@@ -2658,7 +2661,7 @@ def render_english_translation_pages(site_root, posts, slug_by_id, translations,
     for post in posts:
         page_id = safe_slug(post.get("notion_page_id"))
         translation = translations.get(page_id)
-        if not translation:
+        if page_id in MANUAL_ENGLISH_ARTICLE_PATHS or not translation:
             continue
         korean_slug = slug_by_id.get(page_id)
         english_path = ENGLISH_ARTICLE_PATHS.get(page_id)

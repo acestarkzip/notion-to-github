@@ -10,6 +10,7 @@ import argparse
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
+from site_ownership_guard import generated_article
 
 SITE_URL = "https://www.sssrobotics.com"
 NAV_RE = re.compile(
@@ -155,12 +156,12 @@ def normalize_document(path: Path, site_root: Path) -> bool:
     updated = original
     relative = path.relative_to(site_root)
     parts = relative.parts
-    generated_article = (
+    is_article_path = (
         len(parts) == 3 and parts[0] == "archive" and parts[-1] == "index.html"
     ) or (
         len(parts) == 4 and parts[:2] == ("en", "archive") and parts[-1] == "index.html"
     )
-    if generated_article and NAV_RE.search(updated):
+    if is_article_path and generated_article(original.encode('utf-8')) and NAV_RE.search(updated):
         updated = sync_article_ui(updated, relative, site_root)
     # Hand-maintained pages belong to the website repository; never inject UI.
     if updated != original:
