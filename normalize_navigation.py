@@ -113,6 +113,39 @@ def build_navigation(language: str, is_archive: bool, language_target: str) -> s
     )
 
 
+
+def sync_article_ui(document: str, relative: Path, site_root: Path) -> str:
+    """Use the current site-owned homepage navigation and shared asset versions."""
+    language = _language(document, relative)
+    home = site_root / ("en/index.html" if language == "en" else "index.html")
+    source = home.read_text(encoding="utf-8")
+    donor = NAV_RE.search(source)
+    if donor is None or NAV_RE.search(document) is None:
+        raise RuntimeError(f"Missing site-owned navigation: {relative}")
+    nav = donor.group(0)
+    target = _alternate_targets(document).get("ko" if language == "en" else "en", "/" if language == "en" else "/en/")
+    from html import escape
+    nav, count = re.subn(r'(<a\b(?=[^>]*\bclass=["\'][^"\']*\blanguage-switch\b)[^>]*\bhref=["\'])[^"\']+(["\'])', lambda m: m.group(1) + escape(target, quote=True) + m.group(2), nav, count=1, flags=re.I)
+    if count != 1:
+        raise RuntimeError(f"Missing language switch: {home}")
+    anchor = "/en/#library" if language == "en" else "/#blog"
+    nav, count = re.subn(r'(<a\b[^>]*\bhref=["\']' + re.escape(anchor) + r'["\'][^>]*)(>)(.*?)(</a>)', lambda m: m.group(1) + ' class="active" aria-current="page"' + m.group(2) + m.group(3) + ' <span class="nav-dot" aria-hidden="true"></span>' + m.group(4), nav, count=1, flags=re.I | re.S)
+    if count != 1:
+        raise RuntimeError(f"Missing archive navigation: {home}")
+    document = NAV_RE.sub(lambda _: nav, document, count=1)
+    for asset in ("sss-assistant-config.js", "sss-assistant.js", "member-auth-ui.js", "visitor-counter.js"):
+        pattern = r'/js/' + re.escape(asset) + r'(?:\?v=[\w.-]+)?'
+        match = re.search(pattern, source)
+        if not match:
+            raise RuntimeError(f"Missing shared asset {asset}: {home}")
+        document, count = re.subn(pattern, lambda _: match.group(0), document)
+        if count == 0:
+            tag = '<script src="' + match.group(0) + '" defer'
+            if asset == "visitor-counter.js":
+                tag += ' data-sss-visitor-counter="true"'
+            document = re.sub(r'</body\s*>', lambda m: tag + '></script>\n' + m.group(0), document, count=1, flags=re.I)
+    return document
+
 def normalize_document(path: Path, site_root: Path) -> bool:
     try:
         original = path.read_text(encoding="utf-8")
@@ -128,17 +161,8 @@ def normalize_document(path: Path, site_root: Path) -> bool:
         len(parts) == 4 and parts[:2] == ("en", "archive") and parts[-1] == "index.html"
     )
     if generated_article and NAV_RE.search(updated):
-        language = _language(original, relative)
-        canonical = _canonical_url(original, relative)
-        canonical_path = urlsplit(canonical).path or "/"
-        is_archive = canonical_path.startswith("/archive/") or canonical_path.startswith("/en/archive/")
-        alternates = _alternate_targets(original)
-        default_target = "/en/" if language == "ko" else "/"
-        language_target = alternates.get("en" if language == "ko" else "ko", default_target)
-        nav = build_navigation(language, is_archive, language_target)
-        updated = NAV_RE.sub(lambda _match: nav, updated, count=1)
-
-    updated = inject_visitor_counter_script(updated)
+        updated = sync_article_ui(updated, relative, site_root)
+    # Hand-maintained pages belong to the website repository; never inject UI.
     if updated != original:
         path.write_text(updated, encoding="utf-8", newline="\n")
         return True

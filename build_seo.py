@@ -795,7 +795,7 @@ def update_english_archive_page_html(site_root, posts, translations):
         re.I | re.S,
     )
     updated, count_replaced = count_pattern.subn(
-        lambda match: match.group(1) + f"{len(cards):02d}" + match.group(2),
+        lambda match: match.group(1) + str(len(cards)) + match.group(2),
         updated,
         count=1,
     )
@@ -2928,7 +2928,7 @@ def main():
         raise SystemExit("Refusing to build from a non-authoritative blog index")
 
     template = template_path.read_text(encoding="utf-8")
-    optimize_site_brand_assets(root)
+    # Shared brand assets are maintained in the website repository.
     # First allocate stable Korean URLs, then attach only successful cached translations.
     ENGLISH_ARTICLE_PATHS.clear()
     ENGLISH_ARTICLE_PATHS.update(MANUAL_ENGLISH_ARTICLE_PATHS)
@@ -3309,7 +3309,7 @@ def main():
     # The homepage already defers optional fonts. Apply the same behavior to
     # archive and English static pages so web-font requests cannot compete with
     # the initial text/image paint on those routes.
-    deferred_font_pages = defer_web_fonts_on_static_site_pages(root)
+    deferred_font_pages = 0  # Site-owned shared HTML is not optimized by the exporter.
     print(f"[PERF] deferred web-font loading on {deferred_font_pages} static site pages")
 
     # Remove stale generated image variants after all active HTML pages have been rebuilt.
