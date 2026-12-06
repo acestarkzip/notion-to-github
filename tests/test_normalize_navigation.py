@@ -31,3 +31,26 @@ class TestSiteOwnedNavigation(unittest.TestCase):
             page.write_text('<nav class="primary-nav">old</nav>')
             with self.assertRaises(FileNotFoundError):
                 n.normalize_document(page, root)
+
+    def test_english_article_and_hand_maintained_pages(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            home = root / "en/index.html"
+            home.parent.mkdir()
+            source = '<html lang="en"><body><nav class="primary-nav"><a href="/en/#library">ARCHIVE</a><a href="/en/#community">COMMUNITY</a><a class="language-switch" href="/">KOREAN</a></nav>' + ''.join('<script src="/js/'+name+'?v=current"></script>' for name in ("sss-assistant-config.js","sss-assistant.js","member-auth-ui.js","visitor-counter.js")) + '</body></html>'
+            home.write_text(source)
+            article = root / "en/archive/sample/index.html"
+            article.parent.mkdir(parents=True)
+            article.write_text('<html lang="en"><head><link rel="alternate" hreflang="ko" href="/archive/sample/"></head><body><nav class="primary-nav">old</nav></body></html>')
+            self.assertTrue(n.normalize_document(article, root))
+            output = article.read_text()
+            self.assertIn("COMMUNITY", output)
+            self.assertIn('href="/archive/sample/"', output)
+            self.assertIn("nav-dot", output)
+            self.assertFalse(n.normalize_document(article, root))
+            for path in ("index.html", "en/index.html", "archive/index.html", "en/archive/index.html", "post.html", "contact.html"):
+                page = root / path
+                page.parent.mkdir(parents=True, exist_ok=True)
+                page.write_text(source)
+                self.assertFalse(n.normalize_document(page, root))
+                self.assertEqual(page.read_text(), source)
