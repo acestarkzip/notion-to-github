@@ -551,6 +551,9 @@ def update_english_article_hreflang(site_root, slug_by_id):
             continue
         korean_url = f"{SITE_URL}/archive/{korean_slug}/"
         content = page_path.read_text(encoding="utf-8")
+        if page_id in MANUAL_ENGLISH_ARTICLE_PATHS:
+            # Manual editions are owned by the website; do not rewrite their UI or metadata.
+            continue
         replacements = {"hreflang": 0, "switch": 0}
 
         def update_link(match):
@@ -795,7 +798,7 @@ def update_english_archive_page_html(site_root, posts, translations):
         re.I | re.S,
     )
     updated, count_replaced = count_pattern.subn(
-        lambda match: match.group(1) + f"{len(cards):02d}" + match.group(2),
+        lambda match: match.group(1) + str(len(cards)) + match.group(2),
         updated,
         count=1,
     )
@@ -2658,7 +2661,7 @@ def render_english_translation_pages(site_root, posts, slug_by_id, translations,
     for post in posts:
         page_id = safe_slug(post.get("notion_page_id"))
         translation = translations.get(page_id)
-        if not translation:
+        if page_id in MANUAL_ENGLISH_ARTICLE_PATHS or not translation:
             continue
         korean_slug = slug_by_id.get(page_id)
         english_path = ENGLISH_ARTICLE_PATHS.get(page_id)
@@ -2928,7 +2931,7 @@ def main():
         raise SystemExit("Refusing to build from a non-authoritative blog index")
 
     template = template_path.read_text(encoding="utf-8")
-    optimize_site_brand_assets(root)
+    # Shared brand assets are maintained in the website repository.
     # First allocate stable Korean URLs, then attach only successful cached translations.
     ENGLISH_ARTICLE_PATHS.clear()
     ENGLISH_ARTICLE_PATHS.update(MANUAL_ENGLISH_ARTICLE_PATHS)
@@ -3309,7 +3312,7 @@ def main():
     # The homepage already defers optional fonts. Apply the same behavior to
     # archive and English static pages so web-font requests cannot compete with
     # the initial text/image paint on those routes.
-    deferred_font_pages = defer_web_fonts_on_static_site_pages(root)
+    deferred_font_pages = 0  # Site-owned shared HTML is not optimized by the exporter.
     print(f"[PERF] deferred web-font loading on {deferred_font_pages} static site pages")
 
     # Remove stale generated image variants after all active HTML pages have been rebuilt.

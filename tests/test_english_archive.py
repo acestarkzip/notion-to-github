@@ -55,7 +55,7 @@ class EnglishArchiveListingTests(unittest.TestCase):
             self.assertIn("A New Isaac Sim Exercise", result)
             self.assertIn('data-topics="Isaac Sim"', result)
             self.assertNotIn("가이드", result)
-            self.assertIn('<strong id="post-count">02</strong>', result)
+            self.assertIn('<strong id="post-count">2</strong>', result)
             self.assertLess(
                 result.index('href="' + english_path + '"'),
                 result.index('href="' + manual_path + '"'),
