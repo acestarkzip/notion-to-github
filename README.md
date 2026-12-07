@@ -61,3 +61,7 @@ The following markers are reserved for automated index generation.
 <!-- Daily Link Start -->
 
 <!-- Daily Link End -->
+
+<!-- TIL_LIST_START -->
+
+<!-- TIL_LIST_END -->
