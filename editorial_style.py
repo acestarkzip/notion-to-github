@@ -66,6 +66,8 @@ def _editorial_text(value: str) -> str:
         ("안녕하세요.", ""),
         ("S급 로봇 연구소(SSS Robotics)입니다.", ""),
         ("S급 로봇 연구소입니다.", ""),
+        ("S급로봇연구소(SSS Robotics)입니다.", ""),
+        ("S급로봇연구소입니다.", ""),
         ("목차 (Contents)", "목차"),
         ("목차(Contents)", "목차"),
         ("오늘의 진행 내용 (Today's Topics)", "주요 내용"),

@@ -23,7 +23,7 @@ from PIL import Image, ImageOps
 from editorial_style import apply_public_editorial_style, apply_public_post_overrides
 
 SITE_URL = "https://www.sssrobotics.com"
-BRAND = "S급 로봇 연구소"
+BRAND = "S급로봇연구소"
 DEFAULT_DESCRIPTION = "NVIDIA Isaac Sim, OpenUSD, ROS 2 기반 로봇 시뮬레이션과 Physical AI 기술 문서 및 엔지니어링 사례를 소개합니다."
 
 # English editions are published as static pages in the Pages repository.
@@ -43,7 +43,7 @@ ENGLISH_STATIC_PATHS = [
 MANUAL_ENGLISH_ARTICLE_PATHS = dict(ENGLISH_ARTICLE_PATHS)
 ENGLISH_TRANSLATION_MARKER = "<!-- SSS_ROBOTICS_AI_TRANSLATED_ENGLISH_PAGE -->"
 KOREAN_STATIC_PATHS = ["/", "/archive/"]
-KOREAN_RELEASE_DATE = "2026-12-01"
+KOREAN_RELEASE_DATE = "2026-12-10"
 
 ENGLISH_RELEASE_DATE = "2026-12-01"
 
@@ -508,7 +508,7 @@ def write_legacy_article_redirect(site_root, page_id, slug, title):
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="refresh" content="0; url={esc(target)}">
   <link rel="canonical" href="{esc(target)}">
-  <title>{title_text} | S급 로봇 연구소</title>
+  <title>{title_text} | S급로봇연구소</title>
   <script>window.location.replace({script_target});</script>
 </head>
 <body>
@@ -2046,13 +2046,15 @@ def build_blogposting_jsonld(post, title, description, canonical, article_image,
         "author": {
             "@type": "Organization",
             "@id": SITE_URL + "/#organization",
-            "name": BRAND,
+            "name": "SSS Robotics",
+            "alternateName": [BRAND, "S급 로봇 연구소"],
             "url": SITE_URL + "/",
         },
         "publisher": {
             "@type": "Organization",
             "@id": SITE_URL + "/#organization",
-            "name": BRAND,
+            "name": "SSS Robotics",
+            "alternateName": [BRAND, "S급 로봇 연구소"],
             "logo": {"@type": "ImageObject", "url": SITE_URL + "/images/sss-robotics-logo.png"},
         },
         "inLanguage": "ko-KR",
@@ -2368,7 +2370,7 @@ def defer_static_article_assistant(page_html: str) -> str:
     window.setTimeout(() => {
       scheduleIdle(() => {
         addScript("/js/sss-assistant-config.js?v=20261204-bilingual-v1", () => {
-          addScript("/js/sss-assistant.js?v=20261204-bilingual-v2");
+          addScript("/js/sss-assistant.js?v=20261210-brand-v1");
         });
       }, 1800);
     }, 3800);
@@ -3122,11 +3124,11 @@ def main():
             raise RuntimeError("post.html must contain exactly one article category placeholder")
         page = page.replace(category_placeholder, category_replacement, 1)
 
-        korean_aside_blog = '<span class="aside-label">S급 로봇 연구소 / BLOG</span>'
+        korean_aside_blog = '<span class="aside-label">S급로봇연구소 / BLOG</span>'
         if korean_aside_blog in page:
             page = page.replace(
                 korean_aside_blog,
-                '<span class="aside-label">S급 로봇 연구소 / ARCHIVE</span>',
+                '<span class="aside-label">S급로봇연구소 / ARCHIVE</span>',
                 1,
             )
         jsonld_script = build_blogposting_jsonld(post, title, desc, canonical, default_article_image, body)
@@ -3141,7 +3143,7 @@ def main():
             flags=re.I,
         )
         page = page.replace(
-            "<title>S급 로봇 연구소 - 로봇과 인간이 공존할 미래를 준비합니다.</title>",
+            "<title>S급로봇연구소 - 로봇과 인간이 공존할 미래를 준비합니다.</title>",
             f"<title>{esc(title)} | {BRAND}</title>",
         )
         page = page.replace('href="./', 'href="/').replace('src="./', 'src="/')
@@ -3246,6 +3248,26 @@ def main():
                 except OSError:
                     pass
                 print(f"[SEO] removed stale generated page: {old_folder}")
+    # Readable /archive/<slug>/ pages must disappear with their Notion page too;
+    # otherwise deleted articles stay reachable and indexable after leaving the index.
+    archive_root = root / "archive"
+    if archive_root.exists():
+        for old_page in archive_root.glob("*/index.html"):
+            old_folder = old_page.parent.name
+            if old_folder in active_slugs:
+                continue
+            try:
+                old_text = old_page.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            if "<!-- SSS_ROBOTICS_GENERATED_SEO_PAGE -->" not in old_text[:400]:
+                continue
+            old_page.unlink()
+            try:
+                old_page.parent.rmdir()
+            except OSError:
+                pass
+            print(f"[SEO] removed stale archive page: /archive/{old_folder}/")
 
     english_pairs_updated = update_english_article_hreflang(root, slug_by_id)
     update_archive_page_html(root, available_posts)
@@ -3262,7 +3284,7 @@ def main():
         root,
         "archive/index.html",
         SITE_URL + "/archive/",
-        "로봇 시뮬레이션 기술 아카이브 | S급 로봇 연구소",
+        "로봇 시뮬레이션 기술 아카이브 | S급로봇연구소",
         DEFAULT_DESCRIPTION,
         "ko-KR",
         korean_archive_entries,

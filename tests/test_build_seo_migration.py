@@ -263,7 +263,7 @@ class TestBilingualKoreanArticleParity(unittest.TestCase):
         output = build_seo.defer_static_article_assistant(source)
 
         config_src = "/js/sss-assistant-config.js?v=20261204-bilingual-v1"
-        assistant_src = "/js/sss-assistant.js?v=20261204-bilingual-v2"
+        assistant_src = "/js/sss-assistant.js?v=20261210-brand-v1"
         self.assertIn("SSS_ROBOTICS_DEFER_ASSISTANT", output)
         self.assertIn(config_src, output)
         self.assertIn(assistant_src, output)
