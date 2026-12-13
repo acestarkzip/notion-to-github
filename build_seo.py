@@ -2370,7 +2370,7 @@ def defer_static_article_assistant(page_html: str) -> str:
     window.setTimeout(() => {
       scheduleIdle(() => {
         addScript("/js/sss-assistant-config.js?v=20261204-bilingual-v1", () => {
-          addScript("/js/sss-assistant.js?v=20261210-brand-v1");
+          addScript("/js/sss-assistant.js?v=20261213-archive-top-v2");
         });
       }, 1800);
     }, 3800);
