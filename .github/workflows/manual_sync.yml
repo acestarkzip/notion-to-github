@@ -18,6 +18,8 @@ concurrency:
 
 jobs:
   build:
+    # Legacy manual sync is independently locked unless explicitly permitted.
+    if: ${{ vars.NOTION_LEGACY_MANUAL_SYNC == 'true' }}
     runs-on: ubuntu-latest
 
     steps:

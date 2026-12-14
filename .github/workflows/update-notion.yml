@@ -63,6 +63,8 @@ concurrency:
 
 jobs:
   build-and-deploy:
+    # Independent kill switch; merely enabling the workflow cannot publish.
+    if: ${{ vars.NOTION_PRODUCTION_PUBLISH == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
 
@@ -778,6 +780,10 @@ jobs:
             printf '%s\n' "$deleted_after_rebase"
             exit 1
           fi
+
+          # Compare the final rebased candidate against the current production tip.
+          # Any unexpected existing-file change or lost published article blocks the push.
+          python archive_publish_guard.py --site-dir pages-site --base origin/main --head HEAD
 
           git -C pages-site push origin HEAD:main
           echo "deployed=true" >> "$GITHUB_OUTPUT"
